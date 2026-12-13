@@ -1,6 +1,6 @@
 {
-  "apk_url": "https://github.com/gtgcomputer/gtg-hub/releases/download/v1.2.3/GTG-Hub-arm64.apk",
-  "build": 6,
-  "notes": "GTG Hub 1.2.3: setelah menyelesaikan unit, layar hasil kini punya tombol Lanjut ke Unit Berikutnya yang langsung membuka materi selanjutnya, plus tombol Ulangi Pelajaran dan Ke Beranda.",
-  "version": "1.2.3"
+  "apk_url": "https://github.com/gtgcomputer/gtg-hub/releases/download/v1.3.0/GTG-Hub-arm64.apk",
+  "build": 8,
+  "notes": "GTG Hub 1.3.0: Unit 7-12 Bagian 2 (Rumah & Rutinitas, Cuaca & Basa-basi, Telepon & Chat, Kesehatan, Hobi & Rencana, Perasaan & Pendapat) plus Hafalan Kosakata 120 kata dengan flashcard, pilih arti, dan pengulangan terjadwal Leitner. Selesai Unit 6 langsung lanjut ke Unit 7. Beranda kini menampilkan tombol Lanjutkan Unit berikutnya bagi yang sudah punya progres.",
+  "version": "1.3.0"
 }
