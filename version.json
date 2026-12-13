@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "build": 3,
-  "apk_url": "https://github.com/gtgcomputer/gtg-hub/releases/download/v1.2.0/GTG-Hub-arm64.apk",
-  "notes": "GTG Hub 1.2.0: Unit 2-6 Bagian 1 terbuka berurutan, update dari dalam aplikasi, login dan sinkron Supabase."
+  "apk_url": "https://github.com/gtgcomputer/gtg-hub/releases/download/v1.2.2/GTG-Hub-arm64.apk",
+  "build": 5,
+  "notes": "GTG Hub 1.2.2: materi hibrida lokal + Supabase. Aplikasi mengunduh materi dari cloud saat online, menyimpan cache lokal, dan memakai materi bawaan bila offline. Jalankan supabase/content-schema.sql lalu supabase/content-seed.sql sekali di Supabase SQL Editor agar materi cloud aktif.",
+  "version": "1.2.2"
 }

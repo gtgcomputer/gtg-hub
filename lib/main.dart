@@ -36,10 +36,9 @@ User? get cloudUser => supabaseClient?.auth.currentUser;
 const Color kGreen = Color(0xFF00A86B);
 const Color kTeal = Color(0xFF0B6E8C);
 
-
 /// Versi aplikasi ini; naikkan bersama pubspec.yaml tiap rilis.
-const String kAppVersion = '1.2.0';
-const int kAppBuild = 3;
+const String kAppVersion = '1.2.2';
+const int kAppBuild = 5;
 
 /// Penunjuk versi terbaru di repo publik GTG Hub.
 const String kVersionUrl =
@@ -57,7 +56,9 @@ class AppUpdate {
 Future<AppUpdate?> checkForUpdate() async {
   try {
     final res = await http
-        .get(Uri.parse('$kVersionUrl?t=${DateTime.now().millisecondsSinceEpoch}'))
+        .get(
+          Uri.parse('$kVersionUrl?t=${DateTime.now().millisecondsSinceEpoch}'),
+        )
         .timeout(const Duration(seconds: 10));
     if (res.statusCode != 200) return null;
     final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -170,7 +171,7 @@ class UserData {
     xpToday = prefs.getInt('xpToday') ?? 0;
     xpDate = prefs.getString('xpDate') ?? '';
     bestScores = <String, int>{};
-    for (final unit in kUnits) {
+    for (final unit in ContentStore.units) {
       final v = prefs.getInt('bestScore_${unit.id}') ?? 0;
       if (v > 0) bestScores[unit.id] = v;
     }
@@ -238,6 +239,24 @@ class CloudSync {
     user.syncStatus = status;
     await user.save();
   }
+
+  /// Penyebab gagal sinkron yang sebenarnya, ringkas untuk ditampilkan.
+  /// Dulu semua kegagalan ditelan jadi "(offline?)", sehingga error
+  /// izin database (42501 permission denied) tidak pernah terlihat.
+  static String describeError(Object e) {
+    if (e is PostgrestException) {
+      final code = (e.code == null || e.code!.isEmpty) ? '' : ' (${e.code})';
+      return '${e.message}$code';
+    }
+    if (e is AuthException) return e.message;
+    final text = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    return text.length > 140 ? '${text.substring(0, 140)}...' : text;
+  }
+
+  static Future<void> _setFailure(Object e) => _setStatus(
+    'Sinkron gagal: ${describeError(e)}. '
+    'Progres aman tersimpan lokal, coba lagi nanti.',
+  );
 
   /// Tarik data cloud, gabung dengan lokal, lalu dorong hasil gabungan.
   /// Mengembalikan true bila berhasil.
@@ -320,13 +339,11 @@ class CloudSync {
       if (cloudStreak > user.streak) user.streak = cloudStreak;
 
       await user.save();
-      await pushProgress();
-      return true;
-    } catch (_) {
-      await _setStatus(
-        'Sinkron gagal (offline?). Progres aman tersimpan lokal, '
-        'coba lagi nanti.',
-      );
+      // Hasil dorong menentukan hasil sinkron: jangan laporkan berhasil
+      // bila pushProgress gagal (status errornya sudah ditulis di sana).
+      return await pushProgress();
+    } catch (e) {
+      await _setFailure(e);
       return false;
     }
   }
@@ -372,11 +389,8 @@ class CloudSync {
       final mm = now.minute.toString().padLeft(2, '0');
       await _setStatus('Tersinkron ke cloud pukul $hh:$mm.');
       return true;
-    } catch (_) {
-      await _setStatus(
-        'Sinkron gagal (offline?). Progres aman tersimpan lokal, '
-        'coba lagi nanti.',
-      );
+    } catch (e) {
+      await _setFailure(e);
       return false;
     }
   }
@@ -397,7 +411,7 @@ class _RootPageState extends State<RootPage> {
   @override
   void initState() {
     super.initState();
-    user.load().then((_) async {
+    Future.wait([user.load(), ContentStore.load()]).then((_) async {
       if (cloudUser != null) {
         await CloudSync.syncNow();
       }
@@ -569,14 +583,14 @@ class LandingPage extends StatelessWidget {
                   ),
                 ),
                 title: Text(
-                  'Unit ${i + 1}: ${kUnits[i].title}',
+                  'Unit ${i + 1}: ${ContentStore.units[i].title}',
                   style: const TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 subtitle: Text(
-                  kUnits[i].subtitle,
+                  ContentStore.units[i].subtitle,
                   style: const TextStyle(color: Colors.white70),
                 ),
               ),
@@ -717,7 +731,7 @@ class LandingPage extends StatelessWidget {
               spacing: 12,
               runSpacing: 12,
               children: [
-                for (final unit in kUnits)
+                for (final unit in ContentStore.units)
                   Chip(
                     avatar: Icon(unit.icon, size: 20, color: kTeal),
                     label: Text(
@@ -1008,7 +1022,7 @@ class UnitInfo {
   final IconData icon;
 }
 
-const List<UnitInfo> kUnits = [
+const List<UnitInfo> kEmbeddedUnits = [
   UnitInfo(
     'unit1',
     'Sapaan & Perkenalan',
@@ -1232,11 +1246,11 @@ class StatsPanel extends StatelessWidget {
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.check_circle, color: kGreen),
                     title: const Text('Unit selesai'),
-                    trailing: Text('$done dari ${kUnits.length}'),
+                    trailing: Text('$done dari ${ContentStore.units.length}'),
                   ),
                   const SizedBox(height: 8),
                   LinearProgressIndicator(
-                    value: kUnits.isEmpty ? 0 : done / kUnits.length,
+                    value: ContentStore.units.isEmpty ? 0 : done / ContentStore.units.length,
                     minHeight: 10,
                     borderRadius: BorderRadius.circular(8),
                   ),
@@ -1301,11 +1315,11 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
-    final nextIndex = kUnits.indexWhere(
+    final nextIndex = ContentStore.units.indexWhere(
       (u) => !user.completedUnits.contains(u.id),
     );
     final allDone = nextIndex < 0;
-    final nextUnit = allDone ? kUnits.last : kUnits[nextIndex];
+    final nextUnit = allDone ? ContentStore.units.last : ContentStore.units[nextIndex];
     return Scaffold(
       appBar: AppBar(
         leading: widget.onMenu == null
@@ -1413,8 +1427,8 @@ class LearningPath extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        for (var i = 0; i < kUnits.length; i++)
-          _PathNode(unit: kUnits[i], index: i),
+        for (var i = 0; i < ContentStore.units.length; i++)
+          _PathNode(unit: ContentStore.units[i], index: i),
       ],
     );
   }
@@ -1430,7 +1444,7 @@ class _PathNode extends StatelessWidget {
   Widget build(BuildContext context) {
     final done = user.completedUnits.contains(unit.id);
     final unlocked =
-        index == 0 || user.completedUnits.contains(kUnits[index - 1].id);
+        index == 0 || user.completedUnits.contains(ContentStore.units[index - 1].id);
     final active = unlocked && !done;
     final locked = !unlocked;
     final align = index.isEven ? Alignment.centerLeft : Alignment.centerRight;
@@ -1545,14 +1559,14 @@ class UnitDetailPage extends StatelessWidget {
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            Text(kUnitContent[unit.id]!.goal),
+            Text(ContentStore.contentFor(unit.id).goal),
             const SizedBox(height: 20),
             const Text(
               'Kalimat kunci',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            for (final sentence in kUnitContent[unit.id]!.sentences)
+            for (final sentence in ContentStore.contentFor(unit.id).sentences)
               _KeySentence(sentence.$1, sentence.$2),
             const _KeySentence('I am from Bali.', 'Saya dari Bali.'),
             const _KeySentence('Nice to meet you.', 'Senang bertemu denganmu.'),
@@ -1565,14 +1579,16 @@ class UnitDetailPage extends StatelessWidget {
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Text(kUnitContent[unit.id]!.note),
+                child: Text(ContentStore.contentFor(unit.id).note),
               ),
             ),
             const SizedBox(height: 24),
             FilledButton(
               onPressed: () async {
                 await Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => LessonPage(unit: unit)),
+                  MaterialPageRoute<void>(
+                    builder: (_) => LessonPage(unit: unit),
+                  ),
                 );
                 if (context.mounted) Navigator.of(context).pop();
               },
@@ -1736,7 +1752,7 @@ class UnitContent {
   final List<Question> questions;
 }
 
-const Map<String, UnitContent> kUnitContent = {
+const Map<String, UnitContent> kEmbeddedContent = {
   'unit1': UnitContent(
     goal:
         'Setelah unit ini kamu bisa: menyapa orang, memperkenalkan '
@@ -1818,7 +1834,8 @@ const Map<String, UnitContent> kUnitContent = {
       ),
       Question(
         type: QuestionType.completeDialog,
-        prompt: 'A: How much is this bag?\nB: It ___ one hundred thousand rupiah.',
+        prompt:
+            'A: How much is this bag?\nB: It ___ one hundred thousand rupiah.',
         options: ['is', 'am', 'are', 'be'],
         answer: 'is',
         explanation:
@@ -2002,8 +2019,7 @@ const Map<String, UnitContent> kUnitContent = {
           'Di mana nasi gorengnya?',
         ],
         answer: 'Saya mau nasi goreng, tolong.',
-        explanation:
-            '"I would like ..." adalah cara sopan memesan makanan.',
+        explanation: '"I would like ..." adalah cara sopan memesan makanan.',
       ),
       Question(
         type: QuestionType.chooseMeaning,
@@ -2037,7 +2053,8 @@ const Map<String, UnitContent> kUnitContent = {
       ),
       Question(
         type: QuestionType.completeDialog,
-        prompt: 'A: What would you like to drink?\nB: I ___ like iced tea, please.',
+        prompt:
+            'A: What would you like to drink?\nB: I ___ like iced tea, please.',
         options: ['would', 'am', 'is', 'do'],
         answer: 'would',
         explanation: 'Pola memesan: "I would like ..." selalu memakai "would".',
@@ -2065,15 +2082,9 @@ const Map<String, UnitContent> kUnitContent = {
       Question(
         type: QuestionType.listenChoose,
         prompt: 'Dengarkan, lalu pilih artinya.',
-        options: [
-          'Ini enak.',
-          'Ini pedas.',
-          'Ini mahal.',
-          'Saya lapar.',
-        ],
+        options: ['Ini enak.', 'Ini pedas.', 'Ini mahal.', 'Saya lapar.'],
         answer: 'Ini enak.',
-        explanation:
-            'Yang kamu dengar: "It is delicious" artinya "Ini enak."',
+        explanation: 'Yang kamu dengar: "It is delicious" artinya "Ini enak."',
         speakText: 'It is delicious.',
       ),
     ],
@@ -2156,8 +2167,7 @@ const Map<String, UnitContent> kUnitContent = {
           'Saya kembalikan ini.',
         ],
         answer: 'Saya ambil ini. (jadi beli)',
-        explanation:
-            '"I will take it" artinya kamu jadi membeli barang itu.',
+        explanation: '"I will take it" artinya kamu jadi membeli barang itu.',
       ),
       Question(
         type: QuestionType.wordBank,
@@ -2292,6 +2302,148 @@ const Map<String, UnitContent> kUnitContent = {
   ),
 };
 
+
+/// Materi hibrida: unduh dari Supabase saat online, simpan cache lokal,
+/// pakai cache itu; bila offline/gagal/kosong pakai materi tertanam.
+/// Materi baru di tabel content_units/content_questions muncul tanpa
+/// update APK. Skema+seed: supabase/content-schema.sql, content-seed.sql.
+class ContentStore {
+  static List<UnitInfo> units = kEmbeddedUnits;
+  static Map<String, UnitContent> _content = kEmbeddedContent;
+  static String sourceLabel = 'Lokal bawaan';
+  static int contentVersion = 1;
+
+  static UnitContent contentFor(String unitId) =>
+      _content[unitId] ?? kEmbeddedContent[unitId]!;
+
+  static IconData _icon(String? name) => switch (name) {
+    'waving_hand' => Icons.waving_hand,
+    'schedule' => Icons.schedule,
+    'family_restroom' => Icons.family_restroom,
+    'restaurant' => Icons.restaurant,
+    'shopping_bag' => Icons.shopping_bag,
+    'directions' => Icons.directions,
+    _ => Icons.school,
+  };
+
+  static QuestionType _type(String? name) => switch (name) {
+    'wordBank' => QuestionType.wordBank,
+    'listenChoose' => QuestionType.listenChoose,
+    'completeDialog' => QuestionType.completeDialog,
+    _ => QuestionType.chooseMeaning,
+  };
+
+  static List<String> _strings(dynamic v) =>
+      v is List ? v.map((e) => e.toString()).toList() : <String>[];
+
+  /// Terapkan data mentah (dari cloud atau cache). False bila tidak valid.
+  static bool _apply(List<dynamic> unitRows, List<dynamic> questionRows) {
+    if (unitRows.isEmpty || questionRows.isEmpty) return false;
+    final byUnit = <String, List<Question>>{};
+    for (final row in questionRows) {
+      final r = Map<String, dynamic>.from(row as Map);
+      byUnit.putIfAbsent(r['unit_id'].toString(), () => []).add(
+        Question(
+          type: _type(r['jenis'] as String?),
+          prompt: r['soal']?.toString() ?? '',
+          options: _strings(r['pilihan']),
+          answer: r['jawaban']?.toString() ?? '',
+          explanation: r['penjelasan']?.toString() ?? '',
+          speakText: r['audio_text'] as String?,
+          words: r['kata'] == null ? null : _strings(r['kata']),
+        ),
+      );
+    }
+    final newUnits = <UnitInfo>[];
+    final newContent = <String, UnitContent>{};
+    var version = 1;
+    for (final row in unitRows) {
+      final r = Map<String, dynamic>.from(row as Map);
+      final id = r['id'].toString();
+      final questions = byUnit[id] ?? const <Question>[];
+      if (questions.isEmpty) return false;
+      version = version > ((r['versi'] as num?)?.toInt() ?? 1)
+          ? version
+          : ((r['versi'] as num?)?.toInt() ?? 1);
+      newUnits.add(
+        UnitInfo(
+          id,
+          r['judul']?.toString() ?? id,
+          r['subjudul']?.toString() ?? '',
+          _icon(r['ikon'] as String?),
+        ),
+      );
+      final sentences = <(String, String)>[];
+      if (r['kalimat_kunci'] is List) {
+        for (final item in r['kalimat_kunci'] as List) {
+          if (item is Map) {
+            sentences.add((
+              item['en']?.toString() ?? '',
+              item['id']?.toString() ?? '',
+            ));
+          }
+        }
+      }
+      newContent[id] = UnitContent(
+        goal: r['tujuan']?.toString() ?? '',
+        sentences: sentences,
+        note: r['catatan_kesalahan']?.toString() ?? '',
+        questions: questions,
+      );
+    }
+    units = newUnits;
+    _content = newContent;
+    contentVersion = version;
+    return true;
+  }
+
+  static Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    // 1) Cache lokal hasil unduhan cloud terakhir.
+    try {
+      final cached = prefs.getString('contentCacheJson');
+      if (cached != null) {
+        final data = jsonDecode(cached) as Map<String, dynamic>;
+        if (_apply(
+          data['units'] as List<dynamic>,
+          data['questions'] as List<dynamic>,
+        )) {
+          sourceLabel = 'Cache lokal (cloud terakhir)';
+        }
+      }
+    } catch (_) {
+      // Cache rusak: tetap pakai materi tertanam.
+    }
+    // 2) Segarkan dari Supabase bila online dan tabel konten sudah ada.
+    final client = supabaseClient;
+    if (client == null) return;
+    try {
+      final unitRows = await client
+          .from('content_units')
+          .select()
+          .eq('aktif', true)
+          .order('bagian')
+          .order('urutan')
+          .timeout(const Duration(seconds: 8));
+      final questionRows = await client
+          .from('content_questions')
+          .select()
+          .eq('aktif', true)
+          .order('urutan')
+          .timeout(const Duration(seconds: 8));
+      if (_apply(unitRows, questionRows)) {
+        sourceLabel = 'Cloud Supabase';
+        await prefs.setString(
+          'contentCacheJson',
+          jsonEncode({'units': unitRows, 'questions': questionRows}),
+        );
+      }
+    } catch (_) {
+      // Offline / tabel belum dibuat: cache atau materi bawaan tetap dipakai.
+    }
+  }
+}
+
 class LessonPage extends StatefulWidget {
   const LessonPage({super.key, required this.unit});
 
@@ -2310,7 +2462,7 @@ class _LessonPageState extends State<LessonPage> {
   bool _checked = false;
   bool _lastCorrect = false;
 
-  List<Question> get _questions => kUnitContent[widget.unit.id]!.questions;
+  List<Question> get _questions => ContentStore.contentFor(widget.unit.id).questions;
 
   Question get _q => _questions[_index];
 
@@ -2403,7 +2555,7 @@ class _LessonPageState extends State<LessonPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Unit ${kUnits.indexWhere((u) => u.id == widget.unit.id) + 1}: '
+          'Unit ${ContentStore.units.indexWhere((u) => u.id == widget.unit.id) + 1}: '
           '${widget.unit.title}',
         ),
         bottom: PreferredSize(
@@ -3022,6 +3174,15 @@ class _ProfilePageState extends State<ProfilePage> {
             leading: const Icon(Icons.info_outline, color: kTeal),
             title: const Text('Versi aplikasi'),
             subtitle: const Text('$kAppVersion (build $kAppBuild)'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.menu_book, color: kTeal),
+            title: const Text('Sumber materi'),
+            subtitle: Text(
+              '${ContentStore.sourceLabel} • versi konten '
+              '${ContentStore.contentVersion} • '
+              '${ContentStore.units.length} unit',
+            ),
           ),
           OutlinedButton.icon(
             onPressed: _checkingUpdate

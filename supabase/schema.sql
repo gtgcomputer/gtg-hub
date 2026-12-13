@@ -61,3 +61,11 @@ create policy "daily_activity: milik sendiri"
   on public.daily_activity for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- Akses tabel untuk pengguna yang sudah login. WAJIB: tanpa GRANT ini,
+-- query dari aplikasi ditolak (42501 permission denied) walau RLS benar.
+-- RLS di atas tetap membatasi setiap pengguna ke datanya sendiri.
+-- Role anon sengaja tidak diberi akses (tamu tidak menyentuh tabel ini).
+grant select, insert, update, delete
+  on public.profiles, public.user_progress, public.daily_activity
+  to authenticated;
