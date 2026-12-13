@@ -67,3 +67,14 @@ umum orang Indonesia dibahas. Materi wajib lolos cek grammar,
 kenaturalan, level CEFR, dan keakuratan arti sebelum masuk aplikasi.
 
 Catatan repo: file biner (gradle-wrapper.jar, ikon launcher PNG) tidak ikut snapshot awal; jalankan `flutter create --platforms=android .` sekali untuk menghasilkannya ulang bila clone baru.
+
+## Cek dari localhost (web)
+
+1. Build web: `flutter build web --release --dart-define=SUPABASE_ANON_KEY=ANON_KEY`
+2. Double-click `jalankan-localhost.bat` di folder proyek.
+3. Browser membuka http://localhost:8080 (server Node tanpa dependensi,
+   `server-localhost.js`, menyajikan `build/web`).
+4. Berhenti: tutup jendela bat atau tekan Ctrl+C.
+
+Catatan: ikon web PNG (favicon dan icons) tidak ikut snapshot teks;
+jalankan `flutter create --platforms=web .` untuk menghasilkannya ulang.
