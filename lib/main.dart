@@ -44,6 +44,18 @@ class GtgHubApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: kGreen),
         useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFFF3FAF6),
+        cardTheme: CardThemeData(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: kGreen.withValues(alpha: 0.18)),
+          ),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFFF3FAF6),
+          surfaceTintColor: Colors.transparent,
+        ),
       ),
       home: const RootPage(),
     );
@@ -79,8 +91,8 @@ class UserData {
     dailyTarget = prefs.getInt('dailyTarget') ?? 10;
     xp = prefs.getInt('xp') ?? 0;
     streak = prefs.getInt('streak') ?? 0;
-    completedUnits =
-        (prefs.getStringList('completedUnits') ?? <String>[]).toSet();
+    completedUnits = (prefs.getStringList('completedUnits') ?? <String>[])
+        .toSet();
     onboarded = prefs.getBool('onboarded') ?? false;
     xpToday = prefs.getInt('xpToday') ?? 0;
     xpDate = prefs.getString('xpDate') ?? '';
@@ -253,29 +265,23 @@ class CloudSync {
         });
       }
       for (final unitId in user.completedUnits) {
-        await client.from('user_progress').upsert(
-          {
-            'user_id': authUser.id,
-            'module': 'english',
-            'unit_id': unitId,
-            'status': 'completed',
-            'best_score': unitId == 'unit1' ? user.bestScoreUnit1 : 0,
-            'completed_at': DateTime.now().toUtc().toIso8601String(),
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          },
-          onConflict: 'user_id,module,unit_id',
-        );
+        await client.from('user_progress').upsert({
+          'user_id': authUser.id,
+          'module': 'english',
+          'unit_id': unitId,
+          'status': 'completed',
+          'best_score': unitId == 'unit1' ? user.bestScoreUnit1 : 0,
+          'completed_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }, onConflict: 'user_id,module,unit_id');
       }
       if (user.xpToday > 0) {
-        await client.from('daily_activity').upsert(
-          {
-            'user_id': authUser.id,
-            'activity_date': todayKey(),
-            'xp_earned': user.xpToday,
-            'minutes_learned': user.dailyTarget,
-          },
-          onConflict: 'user_id,activity_date',
-        );
+        await client.from('daily_activity').upsert({
+          'user_id': authUser.id,
+          'activity_date': todayKey(),
+          'xp_earned': user.xpToday,
+          'minutes_learned': user.dailyTarget,
+        }, onConflict: 'user_id,activity_date');
       }
       final now = DateTime.now();
       final hh = now.hour.toString().padLeft(2, '0');
@@ -323,9 +329,9 @@ class _RootPageState extends State<RootPage> {
     if (!user.onboarded) {
       return WelcomePage(
         onStart: () async {
-          await Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const RegisterPage()),
-          );
+          await Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const RegisterPage()));
           if (mounted) setState(() {});
         },
       );
@@ -334,13 +340,371 @@ class _RootPageState extends State<RootPage> {
   }
 }
 
+/// Lebar konten nyaman di desktop/tablet (mockup browser GTG Hub).
+class ContentWidth extends StatelessWidget {
+  const ContentWidth({super.key, required this.child, this.maxWidth = 860});
+
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: child,
+      ),
+    );
+  }
+}
+
+class GtgLogo extends StatelessWidget {
+  const GtgLogo({super.key, this.size = 44});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(colors: [kGreen, kTeal]),
+        borderRadius: BorderRadius.circular(size * 0.3),
+      ),
+      child: Icon(Icons.hub, color: Colors.white, size: size * 0.62),
+    );
+  }
+}
+
+/// Landing page publik versi web/desktop (lebar >= 700).
+class LandingPage extends StatelessWidget {
+  const LandingPage({super.key, required this.onStart, required this.onLogin});
+
+  final VoidCallback onStart;
+  final VoidCallback onLogin;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final desktop = width >= 1100;
+    final heroText = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Chip(
+          avatar: const Icon(Icons.language, size: 18, color: kTeal),
+          label: const Text('Modul pertama: English For GTG'),
+          backgroundColor: kGreen.withValues(alpha: 0.12),
+          side: BorderSide.none,
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Belajar percakapan Bahasa Inggris, seru untuk semua umur.',
+          style: TextStyle(
+            fontSize: 42,
+            fontWeight: FontWeight.bold,
+            height: 1.15,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'Pelajaran pendek 5 menit, latihan interaktif, dengar dan '
+          'ucapkan langsung, hafalan yang muncul lagi sebelum kamu lupa. '
+          'Materi menyesuaikan umurmu: Anak, Remaja, atau Dewasa.',
+          style: TextStyle(fontSize: 18, height: 1.5),
+        ),
+        const SizedBox(height: 28),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            FilledButton(
+              onPressed: onStart,
+              style: FilledButton.styleFrom(
+                backgroundColor: kGreen,
+                minimumSize: const Size(200, 56),
+                textStyle: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              child: const Text('Mulai Gratis'),
+            ),
+            OutlinedButton(
+              onPressed: onLogin,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(160, 56),
+                textStyle: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              child: const Text('Masuk'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        const Text('Gratis. Tanpa kartu kredit. Progres tersimpan di cloud.'),
+      ],
+    );
+    final heroCard = Card(
+      color: kTeal,
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                GtgLogo(size: 52),
+                SizedBox(width: 14),
+                Text(
+                  'Jalur Belajar',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            for (var i = 0; i < 4; i++)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  backgroundColor: i == 0 ? kGreen : Colors.white24,
+                  child: Icon(
+                    i == 0 ? Icons.play_arrow : Icons.lock,
+                    color: Colors.white,
+                  ),
+                ),
+                title: Text(
+                  'Unit ${i + 1}: ${kUnits[i].title}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                subtitle: Text(
+                  kUnits[i].subtitle,
+                  style: const TextStyle(color: Colors.white70),
+                ),
+              ),
+            const SizedBox(height: 12),
+            const Wrap(
+              spacing: 8,
+              children: [
+                Chip(
+                  avatar: Icon(Icons.local_fire_department, size: 18),
+                  label: Text('Streak harian'),
+                ),
+                Chip(
+                  avatar: Icon(Icons.star, size: 18),
+                  label: Text('XP & lencana'),
+                ),
+                Chip(
+                  avatar: Icon(Icons.mic, size: 18),
+                  label: Text('Latihan bicara'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    return Scaffold(
+      body: SafeArea(
+        child: ListView(
+          padding: EdgeInsets.symmetric(
+            horizontal: desktop ? 56 : 28,
+            vertical: 20,
+          ),
+          children: [
+            Row(
+              children: [
+                const GtgLogo(),
+                const SizedBox(width: 12),
+                const Text(
+                  'GTG Hub',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                const Spacer(),
+                TextButton(onPressed: onLogin, child: const Text('Masuk')),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: onStart,
+                  child: const Text('Mulai Gratis'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 40),
+            if (desktop)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(flex: 6, child: heroText),
+                  const SizedBox(width: 48),
+                  Expanded(flex: 5, child: heroCard),
+                ],
+              )
+            else ...[
+              heroText,
+              const SizedBox(height: 32),
+              heroCard,
+            ],
+            const SizedBox(height: 56),
+            const Text(
+              'Kenapa belajar di GTG Hub?',
+              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 16),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 1000 ? 4 : 2;
+                final features = <(IconData, String, String)>[
+                  (
+                    Icons.route,
+                    'Jalur visual',
+                    'Tinggal lanjut node berikutnya, tidak perlu bingung memilih materi.',
+                  ),
+                  (
+                    Icons.record_voice_over,
+                    'Berani bicara',
+                    'Dengar contohnya, tirukan, lalu pakai di percakapan sejak unit pertama.',
+                  ),
+                  (
+                    Icons.psychology,
+                    'Hafalan cerdas',
+                    'Kalimat muncul lagi tepat sebelum kamu melupakannya.',
+                  ),
+                  (
+                    Icons.family_restroom,
+                    'Semua umur',
+                    'Contoh dan gaya bahasa menyesuaikan Anak, Remaja, dan Dewasa.',
+                  ),
+                ];
+                return GridView.count(
+                  crossAxisCount: cols,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 16,
+                  crossAxisSpacing: 16,
+                  childAspectRatio: desktop ? 1.15 : 0.95,
+                  children: [
+                    for (final f in features)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(f.$1, size: 36, color: kGreen),
+                              const SizedBox(height: 12),
+                              Text(
+                                f.$2,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(f.$3),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 48),
+            const Text(
+              'Tema percakapan Bagian 1',
+              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final unit in kUnits)
+                  Chip(
+                    avatar: Icon(unit.icon, size: 20, color: kTeal),
+                    label: Text(
+                      unit.title,
+                      style: const TextStyle(fontSize: 16),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 48),
+            Card(
+              color: kGreen,
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  children: [
+                    const Text(
+                      'Siap mulai percakapan pertamamu?',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: onStart,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: kTeal,
+                        minimumSize: const Size(220, 56),
+                        textStyle: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      child: const Text('Mulai Gratis'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'GTG Hub — belajar bahasa untuk semua umur. Modul Bahasa Jepang menyusul.',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class WelcomePage extends StatelessWidget {
   const WelcomePage({super.key, required this.onStart});
 
   final VoidCallback onStart;
 
+  Future<void> _login(BuildContext context) async {
+    final done = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute<bool>(builder: (_) => const AuthPage()));
+    if (done == true && context.mounted) onStart();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.sizeOf(context).width >= 700) {
+      return LandingPage(onStart: onStart, onLogin: () => _login(context));
+    }
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(
@@ -393,14 +757,7 @@ class WelcomePage extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 OutlinedButton(
-                  onPressed: () async {
-                    final done = await Navigator.of(context).push<bool>(
-                      MaterialPageRoute<bool>(
-                        builder: (_) => const AuthPage(),
-                      ),
-                    );
-                    if (done == true && context.mounted) onStart();
-                  },
+                  onPressed: () => _login(context),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
                     side: const BorderSide(color: Colors.white),
@@ -464,87 +821,90 @@ class _RegisterPageState extends State<RegisterPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Buat Akun GTG Hub')),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            const Text(
-              'Kenalan dulu yuk!',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Umurmu menentukan materi dan gaya bahasa yang cocok '
-              'untukmu: Anak, Remaja, atau Dewasa.',
-            ),
-            const SizedBox(height: 24),
-            TextField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Nama',
-                border: OutlineInputBorder(),
+        child: ContentWidth(
+          maxWidth: 640,
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              const Text(
+                'Kenalan dulu yuk!',
+                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
               ),
-              textInputAction: TextInputAction.next,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _ageCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Umur (tahun)',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 8),
+              const Text(
+                'Umurmu menentukan materi dan gaya bahasa yang cocok '
+                'untukmu: Anak, Remaja, atau Dewasa.',
               ),
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Target belajar',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final g in ['Sekolah', 'Kerja', 'Wisata', 'Umum'])
-                  ChoiceChip(
-                    label: Text(g),
-                    selected: _goal == g,
-                    onSelected: (_) => setState(() => _goal = g),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Target harian',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final t in [5, 10, 15, 20])
-                  ChoiceChip(
-                    label: Text('$t menit'),
-                    selected: _dailyTarget == t,
-                    onSelected: (_) => setState(() => _dailyTarget = t),
-                  ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 16),
-              Text(_error!, style: const TextStyle(color: Colors.red)),
-            ],
-            const SizedBox(height: 32),
-            FilledButton(
-              onPressed: _submit,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(56),
-                textStyle: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+              const SizedBox(height: 24),
+              TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama',
+                  border: OutlineInputBorder(),
                 ),
+                textInputAction: TextInputAction.next,
               ),
-              child: const Text('Buat Akun'),
-            ),
-          ],
+              const SizedBox(height: 16),
+              TextField(
+                controller: _ageCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Umur (tahun)',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.number,
+              ),
+              const SizedBox(height: 24),
+              const Text(
+                'Target belajar',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final g in ['Sekolah', 'Kerja', 'Wisata', 'Umum'])
+                    ChoiceChip(
+                      label: Text(g),
+                      selected: _goal == g,
+                      onSelected: (_) => setState(() => _goal = g),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              const Text(
+                'Target harian',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final t in [5, 10, 15, 20])
+                    ChoiceChip(
+                      label: Text('$t menit'),
+                      selected: _dailyTarget == t,
+                      onSelected: (_) => setState(() => _dailyTarget = t),
+                    ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+              ],
+              const SizedBox(height: 32),
+              FilledButton(
+                onPressed: _submit,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(56),
+                  textStyle: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                child: const Text('Buat Akun'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -561,12 +921,32 @@ class UnitInfo {
 }
 
 const List<UnitInfo> kUnits = [
-  UnitInfo('unit1', 'Sapaan & Perkenalan', 'Halo, nama, asal', Icons.waving_hand),
+  UnitInfo(
+    'unit1',
+    'Sapaan & Perkenalan',
+    'Halo, nama, asal',
+    Icons.waving_hand,
+  ),
   UnitInfo('unit2', 'Angka, Waktu, Harga', 'Jam dan belanja', Icons.schedule),
-  UnitInfo('unit3', 'Keluarga & Teman', 'Orang-orang terdekat', Icons.family_restroom),
-  UnitInfo('unit4', 'Makanan & Minuman', 'Pesan di warung/kafe', Icons.restaurant),
+  UnitInfo(
+    'unit3',
+    'Keluarga & Teman',
+    'Orang-orang terdekat',
+    Icons.family_restroom,
+  ),
+  UnitInfo(
+    'unit4',
+    'Makanan & Minuman',
+    'Pesan di warung/kafe',
+    Icons.restaurant,
+  ),
   UnitInfo('unit5', 'Belanja', 'Tanya harga dan ukuran', Icons.shopping_bag),
-  UnitInfo('unit6', 'Arah & Transportasi', 'Jalan dan kendaraan', Icons.directions),
+  UnitInfo(
+    'unit6',
+    'Arah & Transportasi',
+    'Jalan dan kendaraan',
+    Icons.directions,
+  ),
 ];
 
 class HomeShell extends StatefulWidget {
@@ -579,12 +959,21 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
+  static const _destinations = <(IconData, String)>[
+    (Icons.home, 'Beranda'),
+    (Icons.map, 'Jalur'),
+    (Icons.person, 'Profil'),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final pages = <Widget>[
-      const HomePage(),
-      const UnitsPage(),
+    final width = MediaQuery.sizeOf(context).width;
+    final desktop = width >= 1100;
+    List<Widget> buildPages(VoidCallback? onMenu) => <Widget>[
+      HomePage(onMenu: onMenu),
+      UnitsPage(onMenu: onMenu),
       ProfilePage(
+        onMenu: onMenu,
         onReset: () async {
           await user.reset();
           if (!context.mounted) return;
@@ -595,15 +984,201 @@ class _HomeShellState extends State<HomeShell> {
         },
       ),
     ];
+    final pages = buildPages(null);
+    final content = width >= 700
+        ? ContentWidth(maxWidth: 920, child: pages[_index])
+        : pages[_index];
+    if (width < 700) {
+      return Scaffold(
+        drawer: Drawer(
+          child: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Row(
+                  children: [
+                    GtgLogo(),
+                    SizedBox(width: 12),
+                    Text(
+                      'GTG Hub',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text('Halo, ${user.name} • Kelompok ${user.ageGroup}'),
+                const SizedBox(height: 16),
+                for (var i = 0; i < _destinations.length; i++)
+                  ListTile(
+                    leading: Icon(_destinations[i].$1, color: kTeal),
+                    title: Text(_destinations[i].$2),
+                    selected: _index == i,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    onTap: () {
+                      setState(() => _index = i);
+                      Navigator.of(context).pop();
+                    },
+                  ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(
+                    Icons.local_fire_department,
+                    color: kTeal,
+                  ),
+                  title: Text('Streak ${user.streak} hari • ${user.xp} XP'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        body: Builder(
+          builder: (innerContext) =>
+              buildPages(() => Scaffold.of(innerContext).openDrawer())[_index],
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _index,
+          onDestinationSelected: (i) => setState(() => _index = i),
+          destinations: [
+            for (final d in _destinations)
+              NavigationDestination(icon: Icon(d.$1), label: d.$2),
+          ],
+        ),
+      );
+    }
     return Scaffold(
-      body: pages[_index],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home), label: 'Beranda'),
-          NavigationDestination(icon: Icon(Icons.map), label: 'Jalur'),
-          NavigationDestination(icon: Icon(Icons.person), label: 'Profil'),
+      body: Row(
+        children: [
+          NavigationRail(
+            extended: desktop,
+            selectedIndex: _index,
+            onDestinationSelected: (i) => setState(() => _index = i),
+            leading: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: desktop
+                  ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GtgLogo(),
+                        SizedBox(width: 10),
+                        Text(
+                          'GTG Hub',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    )
+                  : const GtgLogo(),
+            ),
+            destinations: [
+              for (final d in _destinations)
+                NavigationRailDestination(icon: Icon(d.$1), label: Text(d.$2)),
+            ],
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(child: content),
+          if (desktop) ...[const VerticalDivider(width: 1), const StatsPanel()],
+        ],
+      ),
+    );
+  }
+}
+
+/// Panel statistik kanan khusus desktop (lebar >= 1100).
+class StatsPanel extends StatelessWidget {
+  const StatsPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final done = user.completedUnits.length;
+    return SizedBox(
+      width: 300,
+      child: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text(
+            'Halo, ${user.name}!',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+          Text('Kelompok ${user.ageGroup} • Target ${user.goal}'),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Statistikmu',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Icons.local_fire_department,
+                      color: kGreen,
+                    ),
+                    title: const Text('Streak'),
+                    trailing: Text('${user.streak} hari'),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.star, color: kGreen),
+                    title: const Text('Total XP'),
+                    trailing: Text('${user.xp} XP'),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.timer, color: kGreen),
+                    title: const Text('Target harian'),
+                    trailing: Text('${user.dailyTarget} menit'),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.check_circle, color: kGreen),
+                    title: const Text('Unit selesai'),
+                    trailing: Text('$done dari ${kUnits.length}'),
+                  ),
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: kUnits.isEmpty ? 0 : done / kUnits.length,
+                    minHeight: 10,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                cloudUser != null ? Icons.cloud_done : Icons.cloud_off,
+                color: kTeal,
+              ),
+              title: Text(cloudUser != null ? 'Tersambung cloud' : 'Mode tamu'),
+              subtitle: Text(user.syncStatus),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Card(
+            color: kTeal,
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'Tips hari ini: ucapkan kalimat kunci keras-keras '
+                'tiga kali. Berani bunyi dulu, rapi kemudian.',
+                style: TextStyle(color: Colors.white, height: 1.4),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -627,7 +1202,9 @@ class StatChip extends StatelessWidget {
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.onMenu});
+
+  final VoidCallback? onMenu;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -638,7 +1215,15 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final unit1Done = user.completedUnits.contains('unit1');
     return Scaffold(
-      appBar: AppBar(title: const Text('GTG Hub')),
+      appBar: AppBar(
+        leading: widget.onMenu == null
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.menu),
+                onPressed: widget.onMenu,
+              ),
+        title: const Text('GTG Hub'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -768,8 +1353,8 @@ class _PathNode extends StatelessWidget {
               color: done
                   ? kGreen
                   : active
-                      ? kTeal
-                      : Colors.grey.shade300,
+                  ? kTeal
+                  : Colors.grey.shade300,
               shape: const CircleBorder(),
               child: InkWell(
                 customBorder: const CircleBorder(),
@@ -789,8 +1374,8 @@ class _PathNode extends StatelessWidget {
                     done
                         ? Icons.check
                         : locked
-                            ? Icons.lock
-                            : unit.icon,
+                        ? Icons.lock
+                        : unit.icon,
                     color: locked ? Colors.grey.shade600 : Colors.white,
                     size: 34,
                   ),
@@ -807,8 +1392,8 @@ class _PathNode extends StatelessWidget {
               done
                   ? 'Selesai'
                   : active
-                      ? 'Sedang jalan'
-                      : 'Terkunci — segera hadir',
+                  ? 'Sedang jalan'
+                  : 'Terkunci — segera hadir',
               style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
             ),
           ],
@@ -819,12 +1404,19 @@ class _PathNode extends StatelessWidget {
 }
 
 class UnitsPage extends StatelessWidget {
-  const UnitsPage({super.key});
+  const UnitsPage({super.key, this.onMenu});
+
+  final VoidCallback? onMenu;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Jalur Belajar')),
+      appBar: AppBar(
+        leading: onMenu == null
+            ? null
+            : IconButton(icon: const Icon(Icons.menu), onPressed: onMenu),
+        title: const Text('Jalur Belajar'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: const [
@@ -850,61 +1442,70 @@ class UnitDetailPage extends StatelessWidget {
     final done = user.completedUnits.contains(unit.id);
     return Scaffold(
       appBar: AppBar(title: Text(unit.title)),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Icon(unit.icon, size: 64, color: kGreen),
-          const SizedBox(height: 16),
-          Text(
-            unit.title,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Setelah unit ini kamu bisa: menyapa orang, memperkenalkan '
-            'nama dan asal, dan menutup perkenalan dengan sopan.',
-          ),
-          const SizedBox(height: 20),
-          const Text(
-            'Kalimat kunci',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          const _KeySentence('Good morning.', 'Selamat pagi.'),
-          const _KeySentence('Hello, my name is Diyan.', 'Halo, nama saya Diyan.'),
-          const _KeySentence('I am from Bali.', 'Saya dari Bali.'),
-          const _KeySentence('Nice to meet you.', 'Senang bertemu denganmu.'),
-          const _KeySentence('How are you?', 'Apa kabar?'),
-          const _KeySentence('I am fine, thank you.', 'Saya baik, terima kasih.'),
-          const SizedBox(height: 16),
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Catatan untuk orang Indonesia: dalam Bahasa Inggris, '
-                'kalimat "Saya dari Bali" wajib memakai kata kerja "am": '
-                '"I am from Bali", bukan "I from Bali".',
+      body: ContentWidth(
+        maxWidth: 760,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Icon(unit.icon, size: 64, color: kGreen),
+            const SizedBox(height: 16),
+            Text(
+              unit.title,
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Setelah unit ini kamu bisa: menyapa orang, memperkenalkan '
+              'nama dan asal, dan menutup perkenalan dengan sopan.',
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'Kalimat kunci',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const _KeySentence('Good morning.', 'Selamat pagi.'),
+            const _KeySentence(
+              'Hello, my name is Diyan.',
+              'Halo, nama saya Diyan.',
+            ),
+            const _KeySentence('I am from Bali.', 'Saya dari Bali.'),
+            const _KeySentence('Nice to meet you.', 'Senang bertemu denganmu.'),
+            const _KeySentence('How are you?', 'Apa kabar?'),
+            const _KeySentence(
+              'I am fine, thank you.',
+              'Saya baik, terima kasih.',
+            ),
+            const SizedBox(height: 16),
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Catatan untuk orang Indonesia: dalam Bahasa Inggris, '
+                  'kalimat "Saya dari Bali" wajib memakai kata kerja "am": '
+                  '"I am from Bali", bukan "I from Bali".',
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const LessonPage()),
-              );
-              if (context.mounted) Navigator.of(context).pop();
-            },
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(56),
-              textStyle: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const LessonPage()),
+                );
+                if (context.mounted) Navigator.of(context).pop();
+              },
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+                textStyle: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
+              child: Text(done ? 'Ulangi Pelajaran' : 'Mulai Pelajaran'),
             ),
-            child: Text(done ? 'Ulangi Pelajaran' : 'Mulai Pelajaran'),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -955,7 +1556,8 @@ const List<Question> kUnit1Questions = [
     prompt: 'Apa arti "Good morning"?',
     options: ['Selamat pagi', 'Selamat malam', 'Sampai jumpa', 'Terima kasih'],
     answer: 'Selamat pagi',
-    explanation: '"Good morning" dipakai menyapa dari pagi sampai '
+    explanation:
+        '"Good morning" dipakai menyapa dari pagi sampai '
         'menjelang siang.',
   ),
   Question(
@@ -981,7 +1583,12 @@ const List<Question> kUnit1Questions = [
   Question(
     type: QuestionType.listenChoose,
     prompt: 'Dengarkan, lalu pilih artinya.',
-    options: ['Apa kabar?', 'Dari mana asalmu?', 'Siapa namamu?', 'Selamat pagi'],
+    options: [
+      'Apa kabar?',
+      'Dari mana asalmu?',
+      'Siapa namamu?',
+      'Selamat pagi',
+    ],
     answer: 'Apa kabar?',
     explanation: 'Yang kamu dengar: "How are you?" artinya "Apa kabar?".',
     speakText: 'How are you?',
@@ -995,7 +1602,8 @@ const List<Question> kUnit1Questions = [
   ),
   Question(
     type: QuestionType.chooseMeaning,
-    prompt: 'Seseorang bertanya "What is your name?" '
+    prompt:
+        'Seseorang bertanya "What is your name?" '
         'Jawaban yang benar adalah...',
     options: [
       'My name is Sari.',
@@ -1004,7 +1612,8 @@ const List<Question> kUnit1Questions = [
       'Nice to meet you.',
     ],
     answer: 'My name is Sari.',
-    explanation: '"What is your name?" menanyakan nama, jawab dengan '
+    explanation:
+        '"What is your name?" menanyakan nama, jawab dengan '
         '"My name is ..."',
   ),
   Question(
@@ -1025,7 +1634,8 @@ const List<Question> kUnit1Questions = [
       'Mohon maaf',
     ],
     answer: 'Terima kasih banyak',
-    explanation: 'Yang kamu dengar: "Thank you very much" artinya '
+    explanation:
+        'Yang kamu dengar: "Thank you very much" artinya '
         '"Terima kasih banyak".',
     speakText: 'Thank you very much',
   ),
@@ -1141,144 +1751,147 @@ class _LessonPageState extends State<LessonPage> {
           child: LinearProgressIndicator(value: progress),
         ),
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Text(
-                    'Soal ${_index + 1} dari ${kUnit1Questions.length}',
-                    style: TextStyle(color: Colors.grey.shade700),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _q.prompt,
-                    style: const TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.bold,
+      body: ContentWidth(
+        maxWidth: 760,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    Text(
+                      'Soal ${_index + 1} dari ${kUnit1Questions.length}',
+                      style: TextStyle(color: Colors.grey.shade700),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  if (_q.type == QuestionType.listenChoose) ...[
-                    Center(
-                      child: FilledButton.icon(
-                        onPressed: () => _speak(_q.speakText ?? ''),
-                        icon: const Icon(Icons.volume_up),
-                        label: const Text('Dengarkan'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(200, 56),
-                        ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _q.prompt,
+                      style: const TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 20),
-                  ],
-                  if (_q.type == QuestionType.wordBank) ...[
-                    Container(
-                      constraints: const BoxConstraints(minHeight: 64),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey.shade400),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final w in _built)
-                            Chip(
-                              label: Text(w),
-                              onDeleted: _checked
-                                  ? null
-                                  : () => setState(() => _built.remove(w)),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final w in _q.words ?? const <String>[])
-                          if (!_built.contains(w))
-                            ActionChip(
-                              label: Text(w),
-                              onPressed: _checked
-                                  ? null
-                                  : () => setState(() => _built.add(w)),
-                            ),
-                      ],
-                    ),
-                  ] else
-                    for (final option in _q.options)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: OutlinedButton(
-                          onPressed: _checked
-                              ? null
-                              : () => setState(() => _selected = option),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(56),
-                            alignment: Alignment.centerLeft,
-                            backgroundColor: _selected == option
-                                ? kGreen.withValues(alpha: 0.15)
-                                : null,
-                            side: BorderSide(
-                              color: _selected == option
-                                  ? kGreen
-                                  : Colors.grey.shade400,
-                              width: _selected == option ? 2 : 1,
-                            ),
-                          ),
-                          child: Text(
-                            option,
-                            style: const TextStyle(fontSize: 17),
+                    if (_q.type == QuestionType.listenChoose) ...[
+                      Center(
+                        child: FilledButton.icon(
+                          onPressed: () => _speak(_q.speakText ?? ''),
+                          icon: const Icon(Icons.volume_up),
+                          label: const Text('Dengarkan'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(200, 56),
                           ),
                         ),
                       ),
-                ],
-              ),
-            ),
-            if (_checked)
-              Container(
-                width: double.infinity,
-                color: _lastCorrect
-                    ? kGreen.withValues(alpha: 0.15)
-                    : Colors.red.withValues(alpha: 0.12),
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _lastCorrect ? 'Benar! Kerja bagus.' : 'Belum tepat.',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: _lastCorrect ? kGreen : Colors.red.shade800,
+                      const SizedBox(height: 20),
+                    ],
+                    if (_q.type == QuestionType.wordBank) ...[
+                      Container(
+                        constraints: const BoxConstraints(minHeight: 64),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.grey.shade400),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final w in _built)
+                              Chip(
+                                label: Text(w),
+                                onDeleted: _checked
+                                    ? null
+                                    : () => setState(() => _built.remove(w)),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(_q.explanation),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final w in _q.words ?? const <String>[])
+                            if (!_built.contains(w))
+                              ActionChip(
+                                label: Text(w),
+                                onPressed: _checked
+                                    ? null
+                                    : () => setState(() => _built.add(w)),
+                              ),
+                        ],
+                      ),
+                    ] else
+                      for (final option in _q.options)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: OutlinedButton(
+                            onPressed: _checked
+                                ? null
+                                : () => setState(() => _selected = option),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(56),
+                              alignment: Alignment.centerLeft,
+                              backgroundColor: _selected == option
+                                  ? kGreen.withValues(alpha: 0.15)
+                                  : null,
+                              side: BorderSide(
+                                color: _selected == option
+                                    ? kGreen
+                                    : Colors.grey.shade400,
+                                width: _selected == option ? 2 : 1,
+                              ),
+                            ),
+                            child: Text(
+                              option,
+                              style: const TextStyle(fontSize: 17),
+                            ),
+                          ),
+                        ),
                   ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: FilledButton(
-                onPressed: _checked ? _next : (_canCheck ? _check : null),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(56),
-                  textStyle: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+              if (_checked)
+                Container(
+                  width: double.infinity,
+                  color: _lastCorrect
+                      ? kGreen.withValues(alpha: 0.15)
+                      : Colors.red.withValues(alpha: 0.12),
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _lastCorrect ? 'Benar! Kerja bagus.' : 'Belum tepat.',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: _lastCorrect ? kGreen : Colors.red.shade800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(_q.explanation),
+                    ],
                   ),
                 ),
-                child: Text(_checked ? 'Lanjut' : 'Periksa'),
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: FilledButton(
+                  onPressed: _checked ? _next : (_canCheck ? _check : null),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(56),
+                    textStyle: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  child: Text(_checked ? 'Lanjut' : 'Periksa'),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1301,40 +1914,43 @@ class ResultPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final percent = total == 0 ? 0 : (correct * 100 / total).round();
     return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Icon(Icons.emoji_events, size: 88, color: kGreen),
-              const SizedBox(height: 20),
-              const Text(
-                'Pelajaran Selesai!',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Kamu menjawab benar $correct dari $total soal ($percent%).\n'
-                'Kamu mendapat +$earnedXp XP. Total XP sekarang ${user.xp}.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 17),
-              ),
-              const SizedBox(height: 32),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(56),
-                  textStyle: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
+      body: ContentWidth(
+        maxWidth: 640,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.emoji_events, size: 88, color: kGreen),
+                const SizedBox(height: 20),
+                const Text(
+                  'Pelajaran Selesai!',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
                 ),
-                child: const Text('Kembali'),
-              ),
-            ],
+                const SizedBox(height: 12),
+                Text(
+                  'Kamu menjawab benar $correct dari $total soal ($percent%).\n'
+                  'Kamu mendapat +$earnedXp XP. Total XP sekarang ${user.xp}.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 17),
+                ),
+                const SizedBox(height: 32),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(56),
+                    textStyle: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  child: const Text('Kembali'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1397,7 +2013,8 @@ class _AuthPageState extends State<AuthPage> {
     final client = supabaseClient;
     if (client == null) {
       setState(() {
-        _message = 'Cloud belum terkonfigurasi di build ini. '
+        _message =
+            'Cloud belum terkonfigurasi di build ini. '
             'Kamu tetap bisa belajar sebagai tamu.';
         _messageIsError = true;
       });
@@ -1417,7 +2034,8 @@ class _AuthPageState extends State<AuthPage> {
       final age = int.tryParse(_ageCtrl.text.trim()) ?? 0;
       if (name.isEmpty || age < 5 || age > 100) {
         setState(() {
-          _message = 'Isi nama dan umur (5-100 tahun) dulu ya, '
+          _message =
+              'Isi nama dan umur (5-100 tahun) dulu ya, '
               'supaya materi sesuai umurmu.';
           _messageIsError = true;
         });
@@ -1435,13 +2053,11 @@ class _AuthPageState extends State<AuthPage> {
     });
     try {
       if (_isSignUp) {
-        final res = await client.auth.signUp(
-          email: email,
-          password: password,
-        );
+        final res = await client.auth.signUp(email: email, password: password);
         if (res.session == null) {
           setState(() {
-            _message = 'Akun dibuat! Supabase mengirim email verifikasi '
+            _message =
+                'Akun dibuat! Supabase mengirim email verifikasi '
                 'ke $email. Buka email itu, klik tautan verifikasinya, '
                 'lalu kembali ke sini dan Masuk. Sambil menunggu, kamu '
                 'bisa belajar sebagai tamu dulu.';
@@ -1451,18 +2067,15 @@ class _AuthPageState extends State<AuthPage> {
           return;
         }
       } else {
-        await client.auth.signInWithPassword(
-          email: email,
-          password: password,
-        );
+        await client.auth.signInWithPassword(email: email, password: password);
       }
       await CloudSync.syncNow();
       if (!mounted) return;
       if (!user.onboarded) {
         // Akun cloud belum punya profil: lengkapi data lokal dulu.
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const RegisterPage()),
-        );
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const RegisterPage()));
         await CloudSync.syncNow();
       }
       if (mounted) Navigator.of(context).pop(true);
@@ -1479,124 +2092,129 @@ class _AuthPageState extends State<AuthPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_isSignUp ? 'Daftar GTG Hub' : 'Masuk GTG Hub')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            const Icon(Icons.cloud_done, size: 64, color: kGreen),
-            const SizedBox(height: 16),
-            Text(
-              _isSignUp
-                  ? 'Buat akun supaya progresmu aman di cloud dan bisa '
-                      'lanjut di perangkat lain.'
-                  : 'Masuk untuk melanjutkan progres belajarmu.',
-              style: const TextStyle(fontSize: 16),
-            ),
-            const SizedBox(height: 24),
-            if (_isSignUp && !user.onboarded) ...[
+      appBar: AppBar(
+        title: Text(_isSignUp ? 'Daftar GTG Hub' : 'Masuk GTG Hub'),
+      ),
+      body: ContentWidth(
+        maxWidth: 640,
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              const Icon(Icons.cloud_done, size: 64, color: kGreen),
+              const SizedBox(height: 16),
+              Text(
+                _isSignUp
+                    ? 'Buat akun supaya progresmu aman di cloud dan bisa '
+                          'lanjut di perangkat lain.'
+                    : 'Masuk untuk melanjutkan progres belajarmu.',
+                style: const TextStyle(fontSize: 16),
+              ),
+              const SizedBox(height: 24),
+              if (_isSignUp && !user.onboarded) ...[
+                TextField(
+                  controller: _nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama',
+                    border: OutlineInputBorder(),
+                  ),
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _ageCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Umur (tahun)',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 16),
+              ],
               TextField(
-                controller: _nameCtrl,
+                controller: _emailCtrl,
                 decoration: const InputDecoration(
-                  labelText: 'Nama',
+                  labelText: 'Email',
                   border: OutlineInputBorder(),
                 ),
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
                 textInputAction: TextInputAction.next,
               ),
               const SizedBox(height: 16),
               TextField(
-                controller: _ageCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Umur (tahun)',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.number,
-              ),
-              const SizedBox(height: 16),
-            ],
-            TextField(
-              controller: _emailCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Email',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              textInputAction: TextInputAction.next,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _passwordCtrl,
-              decoration: InputDecoration(
-                labelText: 'Kata sandi',
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    _showPassword ? Icons.visibility_off : Icons.visibility,
+                controller: _passwordCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Kata sandi',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      _showPassword ? Icons.visibility_off : Icons.visibility,
+                    ),
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
                   ),
-                  onPressed: () =>
-                      setState(() => _showPassword = !_showPassword),
                 ),
+                obscureText: !_showPassword,
+                autofillHints: const [AutofillHints.password],
+                onSubmitted: (_) => _busy ? null : _submit(),
               ),
-              obscureText: !_showPassword,
-              autofillHints: const [AutofillHints.password],
-              onSubmitted: (_) => _busy ? null : _submit(),
-            ),
-            if (_message != null) ...[
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: _messageIsError
-                      ? Colors.red.withValues(alpha: 0.10)
-                      : kGreen.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
+              if (_message != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _messageIsError
+                        ? Colors.red.withValues(alpha: 0.10)
+                        : kGreen.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(_message!),
                 ),
-                child: Text(_message!),
-              ),
-            ],
-            const SizedBox(height: 28),
-            FilledButton(
-              onPressed: _busy ? null : _submit,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(56),
-                textStyle: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+              ],
+              const SizedBox(height: 28),
+              FilledButton(
+                onPressed: _busy ? null : _submit,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(56),
+                  textStyle: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
+                child: _busy
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 3,
+                        ),
+                      )
+                    : Text(_isSignUp ? 'Daftar' : 'Masuk'),
               ),
-              child: _busy
-                  ? const SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 3,
-                      ),
-                    )
-                  : Text(_isSignUp ? 'Daftar' : 'Masuk'),
-            ),
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => setState(() {
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
                         _isSignUp = !_isSignUp;
                         _message = null;
                       }),
-              child: Text(
-                _isSignUp
-                    ? 'Sudah punya akun? Masuk'
-                    : 'Belum punya akun? Daftar',
+                child: Text(
+                  _isSignUp
+                      ? 'Sudah punya akun? Masuk'
+                      : 'Belum punya akun? Daftar',
+                ),
               ),
-            ),
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => Navigator.of(context).pop(false),
-              child: const Text('Lanjut sebagai tamu'),
-            ),
-          ],
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => Navigator.of(context).pop(false),
+                child: const Text('Lanjut sebagai tamu'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1604,9 +2222,10 @@ class _AuthPageState extends State<AuthPage> {
 }
 
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key, required this.onReset});
+  const ProfilePage({super.key, required this.onReset, this.onMenu});
 
   final VoidCallback onReset;
+  final VoidCallback? onMenu;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -1632,7 +2251,15 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget build(BuildContext context) {
     final authUser = cloudUser;
     return Scaffold(
-      appBar: AppBar(title: const Text('Profil')),
+      appBar: AppBar(
+        leading: widget.onMenu == null
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.menu),
+                onPressed: widget.onMenu,
+              ),
+        title: const Text('Profil'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -1712,7 +2339,9 @@ class _ProfilePageState extends State<ProfilePage> {
             FilledButton.icon(
               onPressed: _syncing ? null : _sync,
               icon: const Icon(Icons.sync),
-              label: Text(_syncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'),
+              label: Text(
+                _syncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang',
+              ),
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(52),
               ),
