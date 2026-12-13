@@ -1382,6 +1382,11 @@ class _HomePageState extends State<HomePage> {
     );
     final allDone = nextIndex < 0;
     final nextUnit = allDone ? ContentStore.units.last : ContentStore.units[nextIndex];
+    // CTA: "Mulai Belajar" hanya untuk yang belum menyelesaikan unit
+    // apa pun; yang sudah punya progres langsung "Lanjutkan Unit X".
+    // Progres lokal + sinkron cloud sudah selesai dimuat di RootPage
+    // sebelum Beranda tampil, jadi CTA tidak salah sesaat.
+    final hasProgress = user.completedUnits.isNotEmpty;
     return Scaffold(
       appBar: AppBar(
         leading: widget.onMenu == null
@@ -1431,7 +1436,9 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     allDone
                         ? 'Semua unit selesai. Kerja bagus!'
-                        : 'Lanjutkan: Unit ${nextIndex + 1} ${nextUnit.title}',
+                        : hasProgress
+                        ? 'Lanjutkan: Unit ${nextIndex + 1} ${nextUnit.title}'
+                        : 'Mulai: Unit ${nextIndex + 1} ${nextUnit.title}',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 20,
@@ -1464,7 +1471,14 @@ class _HomePageState extends State<HomePage> {
                       foregroundColor: kTeal,
                       minimumSize: const Size.fromHeight(52),
                     ),
-                    child: Text(allDone ? 'Ulangi Unit Terakhir' : 'Mulai Belajar'),
+                    child: Text(
+                      allDone
+                          ? 'Ulangi Unit Terakhir'
+                          : hasProgress
+                          ? 'Lanjutkan Unit ${nextIndex + 1}: '
+                                '${nextUnit.title}'
+                          : 'Mulai Belajar',
+                    ),
                   ),
                 ],
               ),
@@ -1502,7 +1516,11 @@ class _HomePageState extends State<HomePage> {
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
-          const LearningPath(),
+          LearningPath(
+            onReturn: () {
+              if (mounted) setState(() {});
+            },
+          ),
         ],
       ),
     );
@@ -1510,7 +1528,11 @@ class _HomePageState extends State<HomePage> {
 }
 
 class LearningPath extends StatelessWidget {
-  const LearningPath({super.key});
+  const LearningPath({super.key, this.onReturn});
+
+  /// Dipanggil setelah kembali dari detail/pelajaran unit, supaya
+  /// Beranda/Jalur membaca ulang progres (CTA, kunci unit) terbaru.
+  final VoidCallback? onReturn;
 
   @override
   Widget build(BuildContext context) {
@@ -1537,7 +1559,7 @@ class LearningPath extends StatelessWidget {
                 ),
               ),
             ),
-          _PathNode(unit: ContentStore.units[i], index: i),
+          _PathNode(unit: ContentStore.units[i], index: i, onReturn: onReturn),
         ],
       ],
     );
@@ -1545,10 +1567,11 @@ class LearningPath extends StatelessWidget {
 }
 
 class _PathNode extends StatelessWidget {
-  const _PathNode({required this.unit, required this.index});
+  const _PathNode({required this.unit, required this.index, this.onReturn});
 
   final UnitInfo unit;
   final int index;
+  final VoidCallback? onReturn;
 
   @override
   Widget build(BuildContext context) {
@@ -1575,12 +1598,13 @@ class _PathNode extends StatelessWidget {
                 customBorder: const CircleBorder(),
                 onTap: locked
                     ? null
-                    : () {
-                        Navigator.of(context).push(
+                    : () async {
+                        await Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => UnitDetailPage(unit: unit),
                           ),
                         );
+                        onReturn?.call();
                       },
                 child: SizedBox(
                   width: 76,
@@ -1618,28 +1642,40 @@ class _PathNode extends StatelessWidget {
   }
 }
 
-class UnitsPage extends StatelessWidget {
+class UnitsPage extends StatefulWidget {
   const UnitsPage({super.key, this.onMenu});
 
   final VoidCallback? onMenu;
 
   @override
+  State<UnitsPage> createState() => _UnitsPageState();
+}
+
+class _UnitsPageState extends State<UnitsPage> {
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: onMenu == null
+        leading: widget.onMenu == null
             ? null
-            : IconButton(icon: const Icon(Icons.menu), onPressed: onMenu),
+            : IconButton(
+                icon: const Icon(Icons.menu),
+                onPressed: widget.onMenu,
+              ),
         title: const Text('Jalur Belajar'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
-        children: const [
-          Text(
+        children: [
+          const Text(
             'Selesaikan unit berurutan untuk membuka unit berikutnya.',
           ),
-          SizedBox(height: 12),
-          LearningPath(),
+          const SizedBox(height: 12),
+          LearningPath(
+            onReturn: () {
+              if (mounted) setState(() {});
+            },
+          ),
         ],
       ),
     );

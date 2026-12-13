@@ -94,3 +94,38 @@ android/keystore/gtg-hub-release.jks dengan android/key.properties.
 Keduanya TIDAK di-commit (.gitignore). Backup keduanya di tempat aman;
 bila hilang, aplikasi terpasang tidak bisa ditimpa update dan pengguna
 harus hapus aplikasi lalu install ulang. Jangan bagikan password-nya.
+
+## Materi hibrida lokal + Supabase (1.2.4)
+Materi tertanam di aplikasi sebagai cadangan offline. Saat online,
+aplikasi mengunduh materi dari tabel Supabase `content_units` dan
+`content_questions`, menyimpan cache lokal, dan memakainya; sumber
+materi + versi konten tampil di Profil. Materi baru cukup diubah di
+tabel itu (naikkan kolom `versi`), muncul tanpa update APK.
+Sekali saja di Supabase SQL Editor, berurutan:
+1. Jalankan `supabase/content-schema.sql`
+2. Jalankan `supabase/content-seed.sql` (Unit 1-6, sama dengan bawaan)
+Publik hanya bisa membaca konten aktif (RLS); menulis hanya dashboard.
+
+## Bagian 2 + Hafalan Kosakata (1.3.0)
+Unit 7-12 Bagian 2 "Hidup Sehari-hari" (Rumah & Rutinitas, Cuaca &
+Basa-basi, Telepon & Chat, Kesehatan, Hobi & Rencana, Perasaan &
+Pendapat) pola sama Unit 1-6: tujuan can-do, 6 kalimat kunci yang bisa
+didengar, catatan kesalahan umum orang Indonesia, 8 soal campuran,
+kunci berurutan lanjut dari Unit 6. Materi tertanam di aplikasi dan
+juga seed cloud `supabase/content-seed-bagian2.sql`; unit tertanam dari
+bagian yang belum ada di cloud tetap tampil, jadi Bagian 2 muncul
+sebelum seed dijalankan.
+
+Hafalan Kosakata: 120 kata Unit 1-12 (10 per unit, arti + contoh kalimat
++ audio TTS), mode flashcard (Lagi/Sulit/Bagus/Mudah) dan pilih arti,
+Leitner 5 kotak jeda 1/3/7/14/30 hari, ulangan jatuh tempo didahulukan,
+statistik dikuasai/sedang belajar/jatuh tempo/streak. Progres lokal
+shared_preferences + sinkron cloud tabel `hafalan_progress`.
+
+Sekali saja di Supabase SQL Editor, berurutan:
+1. `supabase/fix-sync-grants.sql` (bila belum pernah)
+2. `supabase/content-schema.sql` (bila belum pernah)
+3. `supabase/content-seed.sql` (Unit 1-6, bila belum pernah)
+4. `supabase/content-seed-bagian2.sql` (Unit 7-12)
+5. `supabase/hafalan-schema.sql` (tabel hafalan + RLS + GRANT)
+Semua idempoten, aman dijalankan ulang.
