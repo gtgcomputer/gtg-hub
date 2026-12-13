@@ -1,10 +1,34 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'supabase_config.dart';
 
-void main() => runApp(const GtgHubApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (SupabaseConfig.isConfigured) {
+    try {
+      await Supabase.initialize(
+        url: SupabaseConfig.url,
+        publishableKey: SupabaseConfig.anonKey,
+      );
+      cloudReady = true;
+    } catch (_) {
+      cloudReady = false;
+    }
+  }
+  runApp(const GtgHubApp());
+}
+
+bool cloudReady = false;
+
+SupabaseClient? get supabaseClient =>
+    cloudReady ? Supabase.instance.client : null;
+
+User? get cloudUser => supabaseClient?.auth.currentUser;
 
 const Color kGreen = Color(0xFF00A86B);
 const Color kTeal = Color(0xFF0B6E8C);
@@ -36,6 +60,10 @@ class UserData {
   int streak = 0;
   Set<String> completedUnits = <String>{};
   bool onboarded = false;
+  int xpToday = 0;
+  String xpDate = '';
+  int bestScoreUnit1 = 0;
+  String syncStatus = 'Belum sinkron ke cloud.';
 
   String get ageGroup {
     if (age <= 12) return 'Anak';
@@ -54,6 +82,15 @@ class UserData {
     completedUnits =
         (prefs.getStringList('completedUnits') ?? <String>[]).toSet();
     onboarded = prefs.getBool('onboarded') ?? false;
+    xpToday = prefs.getInt('xpToday') ?? 0;
+    xpDate = prefs.getString('xpDate') ?? '';
+    bestScoreUnit1 = prefs.getInt('bestScoreUnit1') ?? 0;
+    syncStatus = prefs.getString('syncStatus') ?? 'Belum sinkron ke cloud.';
+    final today = CloudSync.todayKey();
+    if (xpDate != today) {
+      xpDate = today;
+      xpToday = 0;
+    }
   }
 
   Future<void> save() async {
@@ -66,6 +103,10 @@ class UserData {
     await prefs.setInt('streak', streak);
     await prefs.setStringList('completedUnits', completedUnits.toList());
     await prefs.setBool('onboarded', onboarded);
+    await prefs.setInt('xpToday', xpToday);
+    await prefs.setString('xpDate', xpDate);
+    await prefs.setInt('bestScoreUnit1', bestScoreUnit1);
+    await prefs.setString('syncStatus', syncStatus);
   }
 
   Future<void> reset() async {
@@ -79,6 +120,175 @@ class UserData {
     streak = 0;
     completedUnits = <String>{};
     onboarded = false;
+    xpToday = 0;
+    xpDate = CloudSync.todayKey();
+    bestScoreUnit1 = 0;
+    syncStatus = 'Belum sinkron ke cloud.';
+  }
+}
+
+/// Sinkronisasi progres GTG Hub ke Supabase.
+/// Prinsip gabung: ambil nilai lebih besar (XP, skor, streak) dan gabungan
+/// unit selesai, supaya progres tidak hilang saat ganti perangkat.
+class CloudSync {
+  static String todayKey() {
+    final now = DateTime.now();
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return '${now.year}-$m-$d';
+  }
+
+  static Future<void> _setStatus(String status) async {
+    user.syncStatus = status;
+    await user.save();
+  }
+
+  /// Tarik data cloud, gabung dengan lokal, lalu dorong hasil gabungan.
+  /// Mengembalikan true bila berhasil.
+  static Future<bool> syncNow() async {
+    final client = supabaseClient;
+    final authUser = cloudUser;
+    if (client == null) {
+      await _setStatus('Cloud belum terkonfigurasi di build ini.');
+      return false;
+    }
+    if (authUser == null) {
+      await _setStatus('Mode tamu: progres tersimpan di perangkat ini saja.');
+      return false;
+    }
+    try {
+      // Profil cloud -> lokal bila lokal belum lengkap.
+      final profile = await client
+          .from('profiles')
+          .select()
+          .eq('id', authUser.id)
+          .maybeSingle();
+      if (profile != null) {
+        if (user.name.isEmpty) {
+          user.name = (profile['display_name'] as String?) ?? '';
+        }
+        if (user.age == 0) user.age = (profile['age'] as int?) ?? 0;
+        if (!user.onboarded && user.name.isNotEmpty && user.age > 0) {
+          user.goal = (profile['goal'] as String?) ?? user.goal;
+          user.dailyTarget =
+              (profile['daily_target_minutes'] as int?) ?? user.dailyTarget;
+          user.onboarded = true;
+        }
+      }
+
+      // Progres unit cloud -> gabung.
+      final progressRows = await client
+          .from('user_progress')
+          .select()
+          .eq('user_id', authUser.id)
+          .eq('module', 'english');
+      for (final row in progressRows) {
+        final unitId = row['unit_id'] as String?;
+        final status = row['status'] as String?;
+        final best = (row['best_score'] as int?) ?? 0;
+        if (unitId != null && status == 'completed') {
+          user.completedUnits.add(unitId);
+        }
+        if (unitId == 'unit1' && best > user.bestScoreUnit1) {
+          user.bestScoreUnit1 = best;
+        }
+      }
+
+      // Aktivitas harian cloud -> total XP & streak ambil lebih besar.
+      final activityRows = await client
+          .from('daily_activity')
+          .select()
+          .eq('user_id', authUser.id);
+      var cloudXp = 0;
+      final activeDays = <String>{};
+      for (final row in activityRows) {
+        final xp = (row['xp_earned'] as int?) ?? 0;
+        cloudXp += xp;
+        final date = row['activity_date'] as String?;
+        if (date != null && xp > 0) activeDays.add(date);
+        if (date == todayKey() && xp > user.xpToday) user.xpToday = xp;
+      }
+      if (cloudXp > user.xp) user.xp = cloudXp;
+      var cloudStreak = 0;
+      var cursor = DateTime.now();
+      if (!activeDays.contains(todayKey())) {
+        cursor = cursor.subtract(const Duration(days: 1));
+      }
+      while (true) {
+        final key =
+            '${cursor.year}-${cursor.month.toString().padLeft(2, '0')}-${cursor.day.toString().padLeft(2, '0')}';
+        if (!activeDays.contains(key)) break;
+        cloudStreak++;
+        cursor = cursor.subtract(const Duration(days: 1));
+      }
+      if (cloudStreak > user.streak) user.streak = cloudStreak;
+
+      await user.save();
+      await pushProgress();
+      return true;
+    } catch (_) {
+      await _setStatus(
+        'Sinkron gagal (offline?). Progres aman tersimpan lokal, '
+        'coba lagi nanti.',
+      );
+      return false;
+    }
+  }
+
+  /// Dorong profil + progres lokal ke cloud.
+  static Future<bool> pushProgress() async {
+    final client = supabaseClient;
+    final authUser = cloudUser;
+    if (client == null || authUser == null) return false;
+    try {
+      if (user.onboarded) {
+        await client.from('profiles').upsert({
+          'id': authUser.id,
+          'display_name': user.name,
+          'age': user.age,
+          'age_group': user.ageGroup,
+          'goal': user.goal,
+          'daily_target_minutes': user.dailyTarget,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
+      for (final unitId in user.completedUnits) {
+        await client.from('user_progress').upsert(
+          {
+            'user_id': authUser.id,
+            'module': 'english',
+            'unit_id': unitId,
+            'status': 'completed',
+            'best_score': unitId == 'unit1' ? user.bestScoreUnit1 : 0,
+            'completed_at': DateTime.now().toUtc().toIso8601String(),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          onConflict: 'user_id,module,unit_id',
+        );
+      }
+      if (user.xpToday > 0) {
+        await client.from('daily_activity').upsert(
+          {
+            'user_id': authUser.id,
+            'activity_date': todayKey(),
+            'xp_earned': user.xpToday,
+            'minutes_learned': user.dailyTarget,
+          },
+          onConflict: 'user_id,activity_date',
+        );
+      }
+      final now = DateTime.now();
+      final hh = now.hour.toString().padLeft(2, '0');
+      final mm = now.minute.toString().padLeft(2, '0');
+      await _setStatus('Tersinkron ke cloud pukul $hh:$mm.');
+      return true;
+    } catch (_) {
+      await _setStatus(
+        'Sinkron gagal (offline?). Progres aman tersimpan lokal, '
+        'coba lagi nanti.',
+      );
+      return false;
+    }
   }
 }
 
@@ -97,7 +307,10 @@ class _RootPageState extends State<RootPage> {
   @override
   void initState() {
     super.initState();
-    user.load().then((_) {
+    user.load().then((_) async {
+      if (cloudUser != null) {
+        await CloudSync.syncNow();
+      }
       if (mounted) setState(() => _loading = false);
     });
   }
@@ -177,6 +390,23 @@ class WelcomePage extends StatelessWidget {
                     ),
                   ),
                   child: const Text('Mulai Gratis'),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: () async {
+                    final done = await Navigator.of(context).push<bool>(
+                      MaterialPageRoute<bool>(
+                        builder: (_) => const AuthPage(),
+                      ),
+                    );
+                    if (done == true && context.mounted) onStart();
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white),
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  child: const Text('Sudah punya akun? Masuk'),
                 ),
               ],
             ),
@@ -869,8 +1099,17 @@ class _LessonPageState extends State<LessonPage> {
     if (_index + 1 >= kUnit1Questions.length) {
       final earnedXp = _correct * 10;
       user.xp += earnedXp;
+      final today = CloudSync.todayKey();
+      if (user.xpDate != today) {
+        user.xpDate = today;
+        user.xpToday = 0;
+      }
+      user.xpToday += earnedXp;
+      final percent = (_correct * 100 / kUnit1Questions.length).round();
+      if (percent > user.bestScoreUnit1) user.bestScoreUnit1 = percent;
       user.completedUnits.add('unit1');
       await user.save();
+      unawaited(CloudSync.pushProgress());
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
@@ -1103,13 +1342,295 @@ class ResultPage extends StatelessWidget {
   }
 }
 
-class ProfilePage extends StatelessWidget {
+class AuthPage extends StatefulWidget {
+  const AuthPage({super.key});
+
+  @override
+  State<AuthPage> createState() => _AuthPageState();
+}
+
+class _AuthPageState extends State<AuthPage> {
+  final TextEditingController _emailCtrl = TextEditingController();
+  final TextEditingController _passwordCtrl = TextEditingController();
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _ageCtrl = TextEditingController();
+  bool _isSignUp = false;
+  bool _busy = false;
+  bool _showPassword = false;
+  String? _message;
+  bool _messageIsError = true;
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _passwordCtrl.dispose();
+    _nameCtrl.dispose();
+    _ageCtrl.dispose();
+    super.dispose();
+  }
+
+  String _friendlyError(Object e) {
+    final text = e.toString();
+    if (text.contains('Invalid login credentials')) {
+      return 'Email atau kata sandi salah. Coba lagi ya.';
+    }
+    if (text.contains('User already registered')) {
+      return 'Email ini sudah terdaftar. Silakan masuk saja.';
+    }
+    if (text.contains('Password should be')) {
+      return 'Kata sandi minimal 6 karakter.';
+    }
+    if (text.contains('Email not confirmed')) {
+      return 'Email belum diverifikasi. Buka kotak masuk emailmu, '
+          'klik tautan verifikasi dari Supabase, lalu masuk lagi.';
+    }
+    if (text.contains('SocketException') ||
+        text.contains('Failed host lookup') ||
+        text.contains('ClientException')) {
+      return 'Tidak ada koneksi internet. Kamu tetap bisa belajar '
+          'sebagai tamu, progres tersimpan di perangkat.';
+    }
+    return 'Ada kendala: $text';
+  }
+
+  Future<void> _submit() async {
+    final client = supabaseClient;
+    if (client == null) {
+      setState(() {
+        _message = 'Cloud belum terkonfigurasi di build ini. '
+            'Kamu tetap bisa belajar sebagai tamu.';
+        _messageIsError = true;
+      });
+      return;
+    }
+    final email = _emailCtrl.text.trim();
+    final password = _passwordCtrl.text;
+    if (!email.contains('@') || password.length < 6) {
+      setState(() {
+        _message = 'Isi email yang benar dan kata sandi minimal 6 karakter.';
+        _messageIsError = true;
+      });
+      return;
+    }
+    if (_isSignUp && !user.onboarded) {
+      final name = _nameCtrl.text.trim();
+      final age = int.tryParse(_ageCtrl.text.trim()) ?? 0;
+      if (name.isEmpty || age < 5 || age > 100) {
+        setState(() {
+          _message = 'Isi nama dan umur (5-100 tahun) dulu ya, '
+              'supaya materi sesuai umurmu.';
+          _messageIsError = true;
+        });
+        return;
+      }
+      user.name = name;
+      user.age = age;
+      user.onboarded = true;
+      if (user.streak == 0) user.streak = 1;
+      await user.save();
+    }
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      if (_isSignUp) {
+        final res = await client.auth.signUp(
+          email: email,
+          password: password,
+        );
+        if (res.session == null) {
+          setState(() {
+            _message = 'Akun dibuat! Supabase mengirim email verifikasi '
+                'ke $email. Buka email itu, klik tautan verifikasinya, '
+                'lalu kembali ke sini dan Masuk. Sambil menunggu, kamu '
+                'bisa belajar sebagai tamu dulu.';
+            _messageIsError = false;
+            _isSignUp = false;
+          });
+          return;
+        }
+      } else {
+        await client.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+      }
+      await CloudSync.syncNow();
+      if (!mounted) return;
+      if (!user.onboarded) {
+        // Akun cloud belum punya profil: lengkapi data lokal dulu.
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const RegisterPage()),
+        );
+        await CloudSync.syncNow();
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      setState(() {
+        _message = _friendlyError(e);
+        _messageIsError = true;
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(_isSignUp ? 'Daftar GTG Hub' : 'Masuk GTG Hub')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const Icon(Icons.cloud_done, size: 64, color: kGreen),
+            const SizedBox(height: 16),
+            Text(
+              _isSignUp
+                  ? 'Buat akun supaya progresmu aman di cloud dan bisa '
+                      'lanjut di perangkat lain.'
+                  : 'Masuk untuk melanjutkan progres belajarmu.',
+              style: const TextStyle(fontSize: 16),
+            ),
+            const SizedBox(height: 24),
+            if (_isSignUp && !user.onboarded) ...[
+              TextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama',
+                  border: OutlineInputBorder(),
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _ageCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Umur (tahun)',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.number,
+              ),
+              const SizedBox(height: 16),
+            ],
+            TextField(
+              controller: _emailCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _passwordCtrl,
+              decoration: InputDecoration(
+                labelText: 'Kata sandi',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _showPassword ? Icons.visibility_off : Icons.visibility,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showPassword = !_showPassword),
+                ),
+              ),
+              obscureText: !_showPassword,
+              autofillHints: const [AutofillHints.password],
+              onSubmitted: (_) => _busy ? null : _submit(),
+            ),
+            if (_message != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _messageIsError
+                      ? Colors.red.withValues(alpha: 0.10)
+                      : kGreen.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(_message!),
+              ),
+            ],
+            const SizedBox(height: 28),
+            FilledButton(
+              onPressed: _busy ? null : _submit,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+                textStyle: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              child: _busy
+                  ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 3,
+                      ),
+                    )
+                  : Text(_isSignUp ? 'Daftar' : 'Masuk'),
+            ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                        _isSignUp = !_isSignUp;
+                        _message = null;
+                      }),
+              child: Text(
+                _isSignUp
+                    ? 'Sudah punya akun? Masuk'
+                    : 'Belum punya akun? Daftar',
+              ),
+            ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => Navigator.of(context).pop(false),
+              child: const Text('Lanjut sebagai tamu'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key, required this.onReset});
 
   final VoidCallback onReset;
 
   @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  bool _syncing = false;
+
+  Future<void> _sync() async {
+    setState(() => _syncing = true);
+    await CloudSync.syncNow();
+    if (mounted) setState(() => _syncing = false);
+  }
+
+  Future<void> _signOut() async {
+    await supabaseClient?.auth.signOut();
+    user.syncStatus = 'Sudah keluar. Progres lokal tetap di perangkat ini.';
+    await user.save();
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final authUser = cloudUser;
     return Scaffold(
       appBar: AppBar(title: const Text('Profil')),
       body: ListView(
@@ -1157,14 +1678,55 @@ class ProfilePage extends StatelessWidget {
             subtitle: Text('${user.completedUnits.length} unit'),
           ),
           ListTile(
-            leading: const Icon(Icons.cloud, color: kTeal),
-            title: const Text('Supabase'),
+            leading: Icon(
+              authUser != null ? Icons.cloud_done : Icons.cloud_off,
+              color: kTeal,
+            ),
+            title: Text(
+              authUser != null
+                  ? 'Masuk sebagai ${authUser.email ?? ''}'
+                  : 'Mode tamu (belum masuk)',
+            ),
             subtitle: Text(
               SupabaseConfig.isConfigured
-                  ? 'Terkonfigurasi — login cloud menyusul fase berikut.'
-                  : 'Belum terkonfigurasi di build ini.',
+                  ? user.syncStatus
+                  : 'Cloud belum terkonfigurasi di build ini.',
             ),
           ),
+          const SizedBox(height: 16),
+          if (authUser == null)
+            FilledButton.icon(
+              onPressed: () async {
+                await Navigator.of(context).push<bool>(
+                  MaterialPageRoute<bool>(builder: (_) => const AuthPage()),
+                );
+                if (mounted) setState(() {});
+              },
+              icon: const Icon(Icons.login),
+              label: const Text('Masuk / Daftar Akun Cloud'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+            )
+          else ...[
+            FilledButton.icon(
+              onPressed: _syncing ? null : _sync,
+              icon: const Icon(Icons.sync),
+              label: Text(_syncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _signOut,
+              icon: const Icon(Icons.logout),
+              label: const Text('Keluar'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
           OutlinedButton.icon(
             onPressed: () async {
@@ -1188,7 +1750,7 @@ class ProfilePage extends StatelessWidget {
                   ],
                 ),
               );
-              if (sure == true) onReset();
+              if (sure == true) widget.onReset();
             },
             icon: const Icon(Icons.restart_alt),
             label: const Text('Ulang dari Awal'),

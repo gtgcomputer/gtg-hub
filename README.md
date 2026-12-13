@@ -7,7 +7,7 @@ Modul Bahasa Jepang menyusul. Gratis.
 
 Platform versi pertama: Android (Flutter) + web. iOS menyusul.
 
-## Fase 1 (saat ini)
+## Fase 2 (saat ini)
 
 - Layar Pembuka -> Daftar (nama, umur, target belajar, target harian)
 - Beranda jalur belajar visual: streak, XP, target harian, node unit
@@ -16,8 +16,18 @@ Platform versi pertama: Android (Flutter) + web. iOS menyusul.
   pilih arti, susun kata, dengar-pilih (TTS), lengkapi dialog,
   umpan balik benar/salah + penjelasan, layar hasil XP
 - Profil + ulang dari awal
-- Progres tersimpan lokal di perangkat (shared_preferences).
-  Login Supabase dan sinkron cloud menyusul fase berikut.
+- Login/daftar email + kata sandi (Supabase Auth), mode tamu tetap
+  bisa belajar lokal. Sesi persisten, tombol Keluar di Profil.
+- Sinkron progres ke Supabase: profil, XP, streak, unit selesai
+  (gabung ambil nilai lebih besar agar tidak hilang). Offline tetap
+  jalan lokal, status sinkron tampil jujur di Profil.
+
+Catatan Confirm email: bila Supabase Auth mengaktifkan konfirmasi
+email, pengguna baru harus mengklik tautan verifikasi di email
+sebelum bisa masuk (aplikasi menampilkan petunjuknya). Untuk aplikasi
+gratis semua umur disarankan mematikan Confirm email di Supabase
+Dashboard -> Authentication -> Providers -> Email, agar daftar
+langsung masuk; keputusan di pemilik project.
 
 ## Cara build (Windows)
 
