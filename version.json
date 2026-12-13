@@ -1,0 +1,6 @@
+{
+  "version": "1.2.0",
+  "build": 3,
+  "apk_url": "https://github.com/gtgcomputer/gtg-hub/releases/download/v1.2.0/GTG-Hub-arm64.apk",
+  "notes": "GTG Hub 1.2.0: Unit 2-6 Bagian 1 terbuka berurutan, update dari dalam aplikasi, login dan sinkron Supabase."
+}

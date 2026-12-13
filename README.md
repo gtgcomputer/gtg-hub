@@ -78,3 +78,19 @@ Catatan repo: file biner (gradle-wrapper.jar, ikon launcher PNG) tidak ikut snap
 
 Catatan: ikon web PNG (favicon dan icons) tidak ikut snapshot teks;
 jalankan `flutter create --platforms=web .` untuk menghasilkannya ulang.
+
+## Update dari dalam aplikasi
+Aplikasi mengecek `version.json` di repo ini saat dibuka dan lewat tombol
+Cek Update di Profil. Bila `build` di version.json lebih besar dari build
+terpasang, aplikasi menawarkan unduh APK dari `apk_url`.
+Rilis baru: naikkan version di pubspec.yaml + kAppVersion/kAppBuild di
+lib/main.dart, build APK arm64 release, unggah APK ke GitHub Releases
+dengan tag v<versi> dan nama file GTG-Hub-arm64.apk, lalu perbarui
+version.json (version, build, apk_url, notes) dan push.
+
+## Keystore rilis (WAJIB dibackup, jangan hilang)
+APK release ditandatangani keystore tetap di PC:
+android/keystore/gtg-hub-release.jks dengan android/key.properties.
+Keduanya TIDAK di-commit (.gitignore). Backup keduanya di tempat aman;
+bila hilang, aplikasi terpasang tidak bisa ditimpa update dan pengguna
+harus hapus aplikasi lalu install ulang. Jangan bagikan password-nya.

@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'supabase_config.dart';
 
@@ -32,6 +35,76 @@ User? get cloudUser => supabaseClient?.auth.currentUser;
 
 const Color kGreen = Color(0xFF00A86B);
 const Color kTeal = Color(0xFF0B6E8C);
+
+
+/// Versi aplikasi ini; naikkan bersama pubspec.yaml tiap rilis.
+const String kAppVersion = '1.2.0';
+const int kAppBuild = 3;
+
+/// Penunjuk versi terbaru di repo publik GTG Hub.
+const String kVersionUrl =
+    'https://raw.githubusercontent.com/gtgcomputer/gtg-hub/main/version.json';
+
+class AppUpdate {
+  const AppUpdate(this.version, this.build, this.apkUrl, this.notes);
+  final String version;
+  final int build;
+  final String apkUrl;
+  final String notes;
+}
+
+/// Cek update dari version.json repo publik. Null bila sudah terbaru/gagal.
+Future<AppUpdate?> checkForUpdate() async {
+  try {
+    final res = await http
+        .get(Uri.parse('$kVersionUrl?t=${DateTime.now().millisecondsSinceEpoch}'))
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) return null;
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final build = (data['build'] as num?)?.toInt() ?? 0;
+    final apkUrl = data['apk_url'] as String? ?? '';
+    if (build <= kAppBuild || apkUrl.isEmpty) return null;
+    return AppUpdate(
+      data['version'] as String? ?? '',
+      build,
+      apkUrl,
+      data['notes'] as String? ?? '',
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> showUpdateDialog(BuildContext context, AppUpdate update) {
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('Update GTG Hub ${update.version} tersedia'),
+      content: Text(
+        '${update.notes}\n\nKetuk Update untuk mengunduh APK versi baru. '
+        'Setelah unduhan selesai, ketuk file-nya dan izinkan install dari '
+        'browser/aplikasi ini bila Android meminta. Data belajarmu tetap aman.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('Nanti'),
+        ),
+        FilledButton.icon(
+          onPressed: () async {
+            Navigator.of(dialogContext).pop();
+            await launchUrl(
+              Uri.parse(update.apkUrl),
+              mode: LaunchMode.externalApplication,
+            );
+          },
+          icon: const Icon(Icons.system_update),
+          label: const Text('Update'),
+        ),
+      ],
+    ),
+  );
+}
 
 class GtgHubApp extends StatelessWidget {
   const GtgHubApp({super.key});
@@ -74,7 +147,7 @@ class UserData {
   bool onboarded = false;
   int xpToday = 0;
   String xpDate = '';
-  int bestScoreUnit1 = 0;
+  Map<String, int> bestScores = <String, int>{};
   String syncStatus = 'Belum sinkron ke cloud.';
 
   String get ageGroup {
@@ -96,7 +169,15 @@ class UserData {
     onboarded = prefs.getBool('onboarded') ?? false;
     xpToday = prefs.getInt('xpToday') ?? 0;
     xpDate = prefs.getString('xpDate') ?? '';
-    bestScoreUnit1 = prefs.getInt('bestScoreUnit1') ?? 0;
+    bestScores = <String, int>{};
+    for (final unit in kUnits) {
+      final v = prefs.getInt('bestScore_${unit.id}') ?? 0;
+      if (v > 0) bestScores[unit.id] = v;
+    }
+    final legacyUnit1 = prefs.getInt('bestScoreUnit1') ?? 0;
+    if (legacyUnit1 > (bestScores['unit1'] ?? 0)) {
+      bestScores['unit1'] = legacyUnit1;
+    }
     syncStatus = prefs.getString('syncStatus') ?? 'Belum sinkron ke cloud.';
     final today = CloudSync.todayKey();
     if (xpDate != today) {
@@ -117,7 +198,10 @@ class UserData {
     await prefs.setBool('onboarded', onboarded);
     await prefs.setInt('xpToday', xpToday);
     await prefs.setString('xpDate', xpDate);
-    await prefs.setInt('bestScoreUnit1', bestScoreUnit1);
+    for (final e in bestScores.entries) {
+      await prefs.setInt('bestScore_${e.key}', e.value);
+    }
+    await prefs.setInt('bestScoreUnit1', bestScores['unit1'] ?? 0);
     await prefs.setString('syncStatus', syncStatus);
   }
 
@@ -134,7 +218,7 @@ class UserData {
     onboarded = false;
     xpToday = 0;
     xpDate = CloudSync.todayKey();
-    bestScoreUnit1 = 0;
+    bestScores = <String, int>{};
     syncStatus = 'Belum sinkron ke cloud.';
   }
 }
@@ -201,8 +285,8 @@ class CloudSync {
         if (unitId != null && status == 'completed') {
           user.completedUnits.add(unitId);
         }
-        if (unitId == 'unit1' && best > user.bestScoreUnit1) {
-          user.bestScoreUnit1 = best;
+        if (unitId != null && best > (user.bestScores[unitId] ?? 0)) {
+          user.bestScores[unitId] = best;
         }
       }
 
@@ -270,7 +354,7 @@ class CloudSync {
           'module': 'english',
           'unit_id': unitId,
           'status': 'completed',
-          'best_score': unitId == 'unit1' ? user.bestScoreUnit1 : 0,
+          'best_score': user.bestScores[unitId] ?? 0,
           'completed_at': DateTime.now().toUtc().toIso8601String(),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         }, onConflict: 'user_id,module,unit_id');
@@ -318,6 +402,10 @@ class _RootPageState extends State<RootPage> {
         await CloudSync.syncNow();
       }
       if (mounted) setState(() => _loading = false);
+      final update = await checkForUpdate();
+      if (update != null && mounted) {
+        await showUpdateDialog(context, update);
+      }
     });
   }
 
@@ -1213,7 +1301,11 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
-    final unit1Done = user.completedUnits.contains('unit1');
+    final nextIndex = kUnits.indexWhere(
+      (u) => !user.completedUnits.contains(u.id),
+    );
+    final allDone = nextIndex < 0;
+    final nextUnit = allDone ? kUnits.last : kUnits[nextIndex];
     return Scaffold(
       appBar: AppBar(
         leading: widget.onMenu == null
@@ -1261,9 +1353,9 @@ class _HomePageState extends State<HomePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    unit1Done
-                        ? 'Unit 1 selesai. Kerja bagus!'
-                        : 'Lanjutkan: Unit 1 Sapaan & Perkenalan',
+                    allDone
+                        ? 'Bagian 1 selesai semua. Kerja bagus!'
+                        : 'Lanjutkan: Unit ${nextIndex + 1} ${nextUnit.title}',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 20,
@@ -1271,17 +1363,21 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Belajar menyapa, menyebut nama, dan asal dalam '
-                    'Bahasa Inggris. Sekitar 5 menit.',
-                    style: TextStyle(color: Colors.white),
+                  Text(
+                    allDone
+                        ? 'Kamu sudah menamatkan 6 unit Fondasi '
+                              'Percakapan. Ulangi unit mana pun untuk '
+                              'mengasah ingatan.'
+                        : '${nextUnit.subtitle}. Pelajaran interaktif '
+                              'sekitar 5 menit.',
+                    style: const TextStyle(color: Colors.white),
                   ),
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: () async {
                       await Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => const UnitDetailPage(unit: kUnits0),
+                          builder: (_) => UnitDetailPage(unit: nextUnit),
                         ),
                       );
                       if (mounted) setState(() {});
@@ -1291,7 +1387,7 @@ class _HomePageState extends State<HomePage> {
                       foregroundColor: kTeal,
                       minimumSize: const Size.fromHeight(52),
                     ),
-                    child: Text(unit1Done ? 'Ulangi Unit 1' : 'Mulai Belajar'),
+                    child: Text(allDone ? 'Ulangi Unit 6' : 'Mulai Belajar'),
                   ),
                 ],
               ),
@@ -1309,13 +1405,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 }
-
-const UnitInfo kUnits0 = UnitInfo(
-  'unit1',
-  'Sapaan & Perkenalan',
-  'Halo, nama, asal',
-  Icons.waving_hand,
-);
 
 class LearningPath extends StatelessWidget {
   const LearningPath({super.key});
@@ -1340,8 +1429,10 @@ class _PathNode extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final done = user.completedUnits.contains(unit.id);
-    final active = unit.id == 'unit1';
-    final locked = !active && !done;
+    final unlocked =
+        index == 0 || user.completedUnits.contains(kUnits[index - 1].id);
+    final active = unlocked && !done;
+    final locked = !unlocked;
     final align = index.isEven ? Alignment.centerLeft : Alignment.centerRight;
     return Align(
       alignment: align,
@@ -1393,7 +1484,7 @@ class _PathNode extends StatelessWidget {
                   ? 'Selesai'
                   : active
                   ? 'Sedang jalan'
-                  : 'Terkunci — segera hadir',
+                  : 'Terkunci — selesaikan unit sebelumnya',
               style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
             ),
           ],
@@ -1454,21 +1545,15 @@ class UnitDetailPage extends StatelessWidget {
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Setelah unit ini kamu bisa: menyapa orang, memperkenalkan '
-              'nama dan asal, dan menutup perkenalan dengan sopan.',
-            ),
+            Text(kUnitContent[unit.id]!.goal),
             const SizedBox(height: 20),
             const Text(
               'Kalimat kunci',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            const _KeySentence('Good morning.', 'Selamat pagi.'),
-            const _KeySentence(
-              'Hello, my name is Diyan.',
-              'Halo, nama saya Diyan.',
-            ),
+            for (final sentence in kUnitContent[unit.id]!.sentences)
+              _KeySentence(sentence.$1, sentence.$2),
             const _KeySentence('I am from Bali.', 'Saya dari Bali.'),
             const _KeySentence('Nice to meet you.', 'Senang bertemu denganmu.'),
             const _KeySentence('How are you?', 'Apa kabar?'),
@@ -1477,21 +1562,17 @@ class UnitDetailPage extends StatelessWidget {
               'Saya baik, terima kasih.',
             ),
             const SizedBox(height: 16),
-            const Card(
+            Card(
               child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text(
-                  'Catatan untuk orang Indonesia: dalam Bahasa Inggris, '
-                  'kalimat "Saya dari Bali" wajib memakai kata kerja "am": '
-                  '"I am from Bali", bukan "I from Bali".',
-                ),
+                padding: const EdgeInsets.all(16),
+                child: Text(kUnitContent[unit.id]!.note),
               ),
             ),
             const SizedBox(height: 24),
             FilledButton(
               onPressed: () async {
                 await Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const LessonPage()),
+                  MaterialPageRoute<void>(builder: (_) => LessonPage(unit: unit)),
                 );
                 if (context.mounted) Navigator.of(context).pop();
               },
@@ -1641,8 +1722,580 @@ const List<Question> kUnit1Questions = [
   ),
 ];
 
+class UnitContent {
+  const UnitContent({
+    required this.goal,
+    required this.sentences,
+    required this.note,
+    required this.questions,
+  });
+
+  final String goal;
+  final List<(String, String)> sentences;
+  final String note;
+  final List<Question> questions;
+}
+
+const Map<String, UnitContent> kUnitContent = {
+  'unit1': UnitContent(
+    goal:
+        'Setelah unit ini kamu bisa: menyapa orang, memperkenalkan '
+        'nama dan asal, dan menutup perkenalan dengan sopan.',
+    sentences: [
+      ('Good morning.', 'Selamat pagi.'),
+      ('Hello, my name is Diyan.', 'Halo, nama saya Diyan.'),
+      ('I am from Bali.', 'Saya dari Bali.'),
+      ('Nice to meet you.', 'Senang bertemu denganmu.'),
+      ('How are you?', 'Apa kabar?'),
+      ('I am fine, thank you.', 'Saya baik, terima kasih.'),
+    ],
+    note:
+        'Catatan untuk orang Indonesia: dalam Bahasa Inggris, '
+        'kalimat "Saya dari Bali" wajib memakai kata kerja "am": '
+        '"I am from Bali", bukan "I from Bali".',
+    questions: kUnit1Questions,
+  ),
+  'unit2': UnitContent(
+    goal:
+        'Setelah unit ini kamu bisa: menyebut angka, menanyakan jam, '
+        'dan menanyakan harga dalam Bahasa Inggris.',
+    sentences: [
+      ('What time is it?', 'Jam berapa sekarang?'),
+      ('It is seven o\'clock.', 'Sekarang jam tujuh.'),
+      ('How much is it?', 'Berapa harganya?'),
+      ('It is fifty thousand rupiah.', 'Harganya lima puluh ribu rupiah.'),
+      ('I have two brothers.', 'Saya punya dua saudara laki-laki.'),
+      ('See you at eight.', 'Sampai jumpa jam delapan.'),
+    ],
+    note:
+        'Catatan untuk orang Indonesia: angka belasan dan puluhan '
+        'sering tertukar. "Thirteen" artinya 13, "thirty" artinya 30. '
+        'Dengarkan akhirannya: -teen untuk belasan, -ty untuk puluhan.',
+    questions: [
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Apa arti "What time is it?"',
+        options: [
+          'Jam berapa sekarang?',
+          'Hari apa sekarang?',
+          'Berapa harganya?',
+          'Di mana kamu?',
+        ],
+        answer: 'Jam berapa sekarang?',
+        explanation: '"What time is it?" dipakai menanyakan jam saat ini.',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Angka "fifteen" artinya...',
+        options: ['Lima belas', 'Lima puluh', 'Lima', 'Lima ratus'],
+        answer: 'Lima belas',
+        explanation:
+            '"Fifteen" = 15. Hati-hati, "fifty" = 50. Akhiran -teen '
+            'menandakan belasan.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Berapa harganya?"',
+        options: [],
+        answer: 'How much is it',
+        explanation: 'Pola menanyakan harga: "How much is it?"',
+        words: ['is', 'much', 'it', 'How'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Sekarang jam tujuh.',
+          'Sekarang jam sebelas.',
+          'Saya berumur tujuh tahun.',
+          'Harganya tujuh ribu.',
+        ],
+        answer: 'Sekarang jam tujuh.',
+        explanation:
+            'Yang kamu dengar: "It is seven o\'clock" artinya '
+            '"Sekarang jam tujuh."',
+        speakText: 'It is seven o\'clock.',
+      ),
+      Question(
+        type: QuestionType.completeDialog,
+        prompt: 'A: How much is this bag?\nB: It ___ one hundred thousand rupiah.',
+        options: ['is', 'am', 'are', 'be'],
+        answer: 'is',
+        explanation:
+            'Subjek "it" berpasangan dengan "is": "It is one hundred '
+            'thousand rupiah."',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Seseorang berkata "See you at eight." Artinya...',
+        options: [
+          'Sampai jumpa jam delapan.',
+          'Saya melihat delapan orang.',
+          'Sampai jumpa delapan hari lagi.',
+          'Jam delapan saya tidur.',
+        ],
+        answer: 'Sampai jumpa jam delapan.',
+        explanation: 'Kata "at" dipakai sebelum jam: "at eight" = jam delapan.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Saya punya tiga buku."',
+        options: [],
+        answer: 'I have three books',
+        explanation:
+            'Pola kepemilikan: "I have ..." lalu jumlah dan benda. '
+            'Benda lebih dari satu ditambah -s: "books".',
+        words: ['books', 'three', 'have', 'I'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Harganya lima puluh ribu rupiah.',
+          'Harganya lima belas ribu rupiah.',
+          'Saya punya lima puluh ribu rupiah.',
+          'Berapa harganya?',
+        ],
+        answer: 'Harganya lima puluh ribu rupiah.',
+        explanation:
+            'Yang kamu dengar: "It is fifty thousand rupiah" artinya '
+            '"Harganya lima puluh ribu rupiah."',
+        speakText: 'It is fifty thousand rupiah.',
+      ),
+    ],
+  ),
+  'unit3': UnitContent(
+    goal:
+        'Setelah unit ini kamu bisa: memperkenalkan keluarga dan teman, '
+        'menyebut hubungan keluarga, dan bertanya tentang keluarga orang lain.',
+    sentences: [
+      ('This is my mother.', 'Ini ibu saya.'),
+      ('My father is a teacher.', 'Ayah saya seorang guru.'),
+      ('I have one sister.', 'Saya punya satu saudara perempuan.'),
+      ('She is my friend.', 'Dia (perempuan) teman saya.'),
+      ('Do you have any brothers?', 'Apakah kamu punya saudara laki-laki?'),
+      ('We live in Denpasar.', 'Kami tinggal di Denpasar.'),
+    ],
+    note:
+        'Catatan untuk orang Indonesia: Bahasa Inggris membedakan '
+        '"he" (dia laki-laki) dan "she" (dia perempuan), sedangkan '
+        '"dia" dalam Bahasa Indonesia netral. Perhatikan siapa yang dibicarakan.',
+    questions: [
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Apa arti "This is my mother"?',
+        options: [
+          'Ini ibu saya.',
+          'Ini ibu kamu.',
+          'Ibu saya di rumah.',
+          'Saya seorang ibu.',
+        ],
+        answer: 'Ini ibu saya.',
+        explanation: '"My" artinya "saya/punya saya": "my mother" = ibu saya.',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Kata "sister" artinya...',
+        options: [
+          'Saudara perempuan',
+          'Saudara laki-laki',
+          'Teman perempuan',
+          'Anak perempuan',
+        ],
+        answer: 'Saudara perempuan',
+        explanation:
+            '"Sister" = saudara perempuan, "brother" = saudara laki-laki.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Ayah saya seorang guru."',
+        options: [],
+        answer: 'My father is a teacher',
+        explanation:
+            'Pola: "My father is a ..." Kata "a" dipakai sebelum '
+            'pekerjaan tunggal.',
+        words: ['teacher', 'a', 'is', 'father', 'My'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Dia teman saya.',
+          'Dia kakak saya.',
+          'Saya teman dia.',
+          'Teman saya di sini.',
+        ],
+        answer: 'Dia teman saya.',
+        explanation:
+            'Yang kamu dengar: "She is my friend" artinya '
+            '"Dia (perempuan) teman saya."',
+        speakText: 'She is my friend.',
+      ),
+      Question(
+        type: QuestionType.completeDialog,
+        prompt: 'A: Do you have any brothers?\nB: Yes, I ___ one brother.',
+        options: ['have', 'has', 'am', 'is'],
+        answer: 'have',
+        explanation: 'Subjek "I" memakai "have": "I have one brother."',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Kalimat "We live in Denpasar" artinya...',
+        options: [
+          'Kami tinggal di Denpasar.',
+          'Kami pergi ke Denpasar.',
+          'Kami dari Denpasar.',
+          'Rumah kami besar.',
+        ],
+        answer: 'Kami tinggal di Denpasar.',
+        explanation: '"Live" artinya tinggal, "we" artinya kami/kita.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Ini teman saya."',
+        options: [],
+        answer: 'This is my friend',
+        explanation: 'Pola memperkenalkan orang: "This is my ..."',
+        words: ['friend', 'my', 'is', 'This'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Saya punya satu saudara perempuan.',
+          'Saya punya satu saudara laki-laki.',
+          'Saudara perempuan saya satu tahun.',
+          'Apakah kamu punya saudara?',
+        ],
+        answer: 'Saya punya satu saudara perempuan.',
+        explanation:
+            'Yang kamu dengar: "I have one sister" artinya '
+            '"Saya punya satu saudara perempuan."',
+        speakText: 'I have one sister.',
+      ),
+    ],
+  ),
+  'unit4': UnitContent(
+    goal:
+        'Setelah unit ini kamu bisa: memesan makanan dan minuman di '
+        'warung atau kafe, menyebut rasa, dan meminta bon.',
+    sentences: [
+      ('I would like fried rice, please.', 'Saya mau nasi goreng, tolong.'),
+      ('Can I have some water?', 'Boleh minta air?'),
+      ('It is delicious.', 'Ini enak.'),
+      ('I like spicy food.', 'Saya suka makanan pedas.'),
+      ('No sugar, please.', 'Tanpa gula, tolong.'),
+      ('The bill, please.', 'Minta bonnya, tolong.'),
+    ],
+    note:
+        'Catatan untuk orang Indonesia: "I want" terdengar kasar saat '
+        'memesan. Pakai "I would like ..." atau "Can I have ...?" '
+        'agar sopan, dan tambahkan "please".',
+    questions: [
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Apa arti "I would like fried rice, please"?',
+        options: [
+          'Saya mau nasi goreng, tolong.',
+          'Saya suka nasi goreng.',
+          'Nasi gorengnya enak.',
+          'Di mana nasi gorengnya?',
+        ],
+        answer: 'Saya mau nasi goreng, tolong.',
+        explanation:
+            '"I would like ..." adalah cara sopan memesan makanan.',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Kata "delicious" artinya...',
+        options: ['Enak/lezat', 'Pedas', 'Mahal', 'Panas'],
+        answer: 'Enak/lezat',
+        explanation: '"It is delicious" artinya "Ini enak."',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Boleh minta air?"',
+        options: [],
+        answer: 'Can I have some water',
+        explanation: 'Pola meminta dengan sopan: "Can I have some ...?"',
+        words: ['water', 'some', 'have', 'I', 'Can'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Tanpa gula, tolong.',
+          'Dengan gula, tolong.',
+          'Gulanya habis.',
+          'Tehnya manis.',
+        ],
+        answer: 'Tanpa gula, tolong.',
+        explanation:
+            'Yang kamu dengar: "No sugar, please" artinya '
+            '"Tanpa gula, tolong."',
+        speakText: 'No sugar, please.',
+      ),
+      Question(
+        type: QuestionType.completeDialog,
+        prompt: 'A: What would you like to drink?\nB: I ___ like iced tea, please.',
+        options: ['would', 'am', 'is', 'do'],
+        answer: 'would',
+        explanation: 'Pola memesan: "I would like ..." selalu memakai "would".',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Kalimat "I like spicy food" artinya...',
+        options: [
+          'Saya suka makanan pedas.',
+          'Makanannya pedas sekali.',
+          'Saya mau makanan pedas.',
+          'Makanan ini tidak pedas.',
+        ],
+        answer: 'Saya suka makanan pedas.',
+        explanation: '"Like" artinya suka, "spicy" artinya pedas.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Minta bonnya, tolong."',
+        options: [],
+        answer: 'The bill please',
+        explanation: 'Di restoran, "The bill, please" dipakai meminta bon.',
+        words: ['please', 'bill', 'The'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Ini enak.',
+          'Ini pedas.',
+          'Ini mahal.',
+          'Saya lapar.',
+        ],
+        answer: 'Ini enak.',
+        explanation:
+            'Yang kamu dengar: "It is delicious" artinya "Ini enak."',
+        speakText: 'It is delicious.',
+      ),
+    ],
+  ),
+  'unit5': UnitContent(
+    goal:
+        'Setelah unit ini kamu bisa: bertanya harga dan ukuran, '
+        'mencoba pakaian, dan menawar dengan sopan saat belanja.',
+    sentences: [
+      ('How much is this shirt?', 'Berapa harga kemeja ini?'),
+      ('Do you have a smaller size?', 'Ada ukuran yang lebih kecil?'),
+      ('Can I try it on?', 'Boleh saya coba?'),
+      ('It is too expensive.', 'Ini terlalu mahal.'),
+      ('I will take it.', 'Saya ambil ini.'),
+      ('Thank you, that is all.', 'Terima kasih, itu saja.'),
+    ],
+    note:
+        'Catatan untuk orang Indonesia: "cheap" artinya murah, tetapi '
+        'untuk barang bisa terdengar "murahan". Lebih aman bilang '
+        '"It is a good price" untuk harga yang bagus.',
+    questions: [
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Apa arti "How much is this shirt?"',
+        options: [
+          'Berapa harga kemeja ini?',
+          'Kemeja ini ukuran apa?',
+          'Di mana kemejanya?',
+          'Kemeja ini bagus?',
+        ],
+        answer: 'Berapa harga kemeja ini?',
+        explanation: '"How much is ...?" menanyakan harga suatu barang.',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Kata "expensive" artinya...',
+        options: ['Mahal', 'Murah', 'Besar', 'Baru'],
+        answer: 'Mahal',
+        explanation: '"Expensive" = mahal, lawannya "cheap" = murah.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Boleh saya coba?"',
+        options: [],
+        answer: 'Can I try it on',
+        explanation:
+            'Untuk mencoba pakaian dipakai frasa "try it on": '
+            '"Can I try it on?"',
+        words: ['on', 'it', 'try', 'I', 'Can'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Ini terlalu mahal.',
+          'Ini sangat murah.',
+          'Ini terlalu besar.',
+          'Saya mau yang ini.',
+        ],
+        answer: 'Ini terlalu mahal.',
+        explanation:
+            'Yang kamu dengar: "It is too expensive" artinya '
+            '"Ini terlalu mahal."',
+        speakText: 'It is too expensive.',
+      ),
+      Question(
+        type: QuestionType.completeDialog,
+        prompt: 'A: Do you have a smaller size?\nB: Yes, we ___ one here.',
+        options: ['have', 'has', 'am', 'is'],
+        answer: 'have',
+        explanation: 'Subjek "we" memakai "have": "We have one here."',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Kalimat "I will take it" saat belanja artinya...',
+        options: [
+          'Saya ambil ini. (jadi beli)',
+          'Saya bawa pulang gratis.',
+          'Saya lihat-lihat dulu.',
+          'Saya kembalikan ini.',
+        ],
+        answer: 'Saya ambil ini. (jadi beli)',
+        explanation:
+            '"I will take it" artinya kamu jadi membeli barang itu.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Ada ukuran yang lebih kecil?"',
+        options: [],
+        answer: 'Do you have a smaller size',
+        explanation:
+            'Pola bertanya ketersediaan: "Do you have a ...?" '
+            '"Smaller" artinya lebih kecil.',
+        words: ['size', 'smaller', 'a', 'have', 'you', 'Do'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Terima kasih, itu saja.',
+          'Terima kasih banyak.',
+          'Sama-sama.',
+          'Saya mau lagi.',
+        ],
+        answer: 'Terima kasih, itu saja.',
+        explanation:
+            'Yang kamu dengar: "Thank you, that is all" artinya '
+            '"Terima kasih, itu saja."',
+        speakText: 'Thank you, that is all.',
+      ),
+    ],
+  ),
+  'unit6': UnitContent(
+    goal:
+        'Setelah unit ini kamu bisa: menanyakan arah, memahami petunjuk '
+        'jalan sederhana, dan memakai transportasi umum.',
+    sentences: [
+      ('Excuse me, where is the bus stop?', 'Permisi, di mana halte bus?'),
+      ('Go straight, then turn left.', 'Jalan lurus, lalu belok kiri.'),
+      ('It is near the market.', 'Itu dekat pasar.'),
+      ('How do I get to the airport?', 'Bagaimana cara ke bandara?'),
+      ('The bus is coming.', 'Busnya datang.'),
+      ('Please stop here.', 'Tolong berhenti di sini.'),
+    ],
+    note:
+        'Catatan untuk orang Indonesia: "left" artinya kiri dan '
+        '"right" artinya kanan, tetapi "right" juga berarti "benar". '
+        'Saat memberi arah, pastikan tidak tertukar.',
+    questions: [
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Apa arti "Where is the bus stop?"',
+        options: [
+          'Di mana halte bus?',
+          'Kapan busnya datang?',
+          'Bus ini ke mana?',
+          'Berapa ongkos bus?',
+        ],
+        answer: 'Di mana halte bus?',
+        explanation: '"Where is ...?" menanyakan letak suatu tempat.',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Frasa "turn left" artinya...',
+        options: ['Belok kiri', 'Belok kanan', 'Jalan lurus', 'Putar balik'],
+        answer: 'Belok kiri',
+        explanation: '"Left" = kiri, "right" = kanan.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Tolong berhenti di sini."',
+        options: [],
+        answer: 'Please stop here',
+        explanation: 'Kalimat perintah sopan diawali "Please ...".',
+        words: ['here', 'stop', 'Please'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Jalan lurus, lalu belok kiri.',
+          'Belok kiri, lalu jalan lurus.',
+          'Jalan lurus, lalu belok kanan.',
+          'Berhenti di sini.',
+        ],
+        answer: 'Jalan lurus, lalu belok kiri.',
+        explanation:
+            'Yang kamu dengar: "Go straight, then turn left" artinya '
+            '"Jalan lurus, lalu belok kiri."',
+        speakText: 'Go straight, then turn left.',
+      ),
+      Question(
+        type: QuestionType.completeDialog,
+        prompt: 'A: Where is the market?\nB: It ___ near the bus stop.',
+        options: ['is', 'am', 'are', 'be'],
+        answer: 'is',
+        explanation: 'Subjek "it" memakai "is": "It is near the bus stop."',
+      ),
+      Question(
+        type: QuestionType.chooseMeaning,
+        prompt: 'Kalimat "How do I get to the airport?" artinya...',
+        options: [
+          'Bagaimana cara ke bandara?',
+          'Di mana bandaranya?',
+          'Kapan pesawatnya berangkat?',
+          'Berapa jauh bandaranya?',
+        ],
+        answer: 'Bagaimana cara ke bandara?',
+        explanation:
+            '"How do I get to ...?" menanyakan cara menuju suatu tempat.',
+      ),
+      Question(
+        type: QuestionType.wordBank,
+        prompt: 'Susun kalimat: "Itu dekat pasar."',
+        options: [],
+        answer: 'It is near the market',
+        explanation: 'Pola letak: "It is near the ..." artinya dekat dengan.',
+        words: ['market', 'the', 'near', 'is', 'It'],
+      ),
+      Question(
+        type: QuestionType.listenChoose,
+        prompt: 'Dengarkan, lalu pilih artinya.',
+        options: [
+          'Busnya datang.',
+          'Busnya pergi.',
+          'Saya naik bus.',
+          'Halte busnya jauh.',
+        ],
+        answer: 'Busnya datang.',
+        explanation:
+            'Yang kamu dengar: "The bus is coming" artinya '
+            '"Busnya datang."',
+        speakText: 'The bus is coming.',
+      ),
+    ],
+  ),
+};
+
 class LessonPage extends StatefulWidget {
-  const LessonPage({super.key});
+  const LessonPage({super.key, required this.unit});
+
+  final UnitInfo unit;
 
   @override
   State<LessonPage> createState() => _LessonPageState();
@@ -1657,7 +2310,9 @@ class _LessonPageState extends State<LessonPage> {
   bool _checked = false;
   bool _lastCorrect = false;
 
-  Question get _q => kUnit1Questions[_index];
+  List<Question> get _questions => kUnitContent[widget.unit.id]!.questions;
+
+  Question get _q => _questions[_index];
 
   @override
   void initState() {
@@ -1706,7 +2361,7 @@ class _LessonPageState extends State<LessonPage> {
   }
 
   Future<void> _next() async {
-    if (_index + 1 >= kUnit1Questions.length) {
+    if (_index + 1 >= _questions.length) {
       final earnedXp = _correct * 10;
       user.xp += earnedXp;
       final today = CloudSync.todayKey();
@@ -1715,9 +2370,11 @@ class _LessonPageState extends State<LessonPage> {
         user.xpToday = 0;
       }
       user.xpToday += earnedXp;
-      final percent = (_correct * 100 / kUnit1Questions.length).round();
-      if (percent > user.bestScoreUnit1) user.bestScoreUnit1 = percent;
-      user.completedUnits.add('unit1');
+      final percent = (_correct * 100 / _questions.length).round();
+      if (percent > (user.bestScores[widget.unit.id] ?? 0)) {
+        user.bestScores[widget.unit.id] = percent;
+      }
+      user.completedUnits.add(widget.unit.id);
       await user.save();
       unawaited(CloudSync.pushProgress());
       if (!mounted) return;
@@ -1725,7 +2382,7 @@ class _LessonPageState extends State<LessonPage> {
         MaterialPageRoute<void>(
           builder: (_) => ResultPage(
             correct: _correct,
-            total: kUnit1Questions.length,
+            total: _questions.length,
             earnedXp: earnedXp,
           ),
         ),
@@ -1742,10 +2399,13 @@ class _LessonPageState extends State<LessonPage> {
 
   @override
   Widget build(BuildContext context) {
-    final progress = (_index + (_checked ? 1 : 0)) / kUnit1Questions.length;
+    final progress = (_index + (_checked ? 1 : 0)) / _questions.length;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Unit 1: Sapaan & Perkenalan'),
+        title: Text(
+          'Unit ${kUnits.indexWhere((u) => u.id == widget.unit.id) + 1}: '
+          '${widget.unit.title}',
+        ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(6),
           child: LinearProgressIndicator(value: progress),
@@ -1761,7 +2421,7 @@ class _LessonPageState extends State<LessonPage> {
                   padding: const EdgeInsets.all(20),
                   children: [
                     Text(
-                      'Soal ${_index + 1} dari ${kUnit1Questions.length}',
+                      'Soal ${_index + 1} dari ${_questions.length}',
                       style: TextStyle(color: Colors.grey.shade700),
                     ),
                     const SizedBox(height: 12),
@@ -2233,6 +2893,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _syncing = false;
+  bool _checkingUpdate = false;
 
   Future<void> _sync() async {
     setState(() => _syncing = true);
@@ -2357,6 +3018,40 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ],
           const SizedBox(height: 24),
+          ListTile(
+            leading: const Icon(Icons.info_outline, color: kTeal),
+            title: const Text('Versi aplikasi'),
+            subtitle: const Text('$kAppVersion (build $kAppBuild)'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _checkingUpdate
+                ? null
+                : () async {
+                    setState(() => _checkingUpdate = true);
+                    final messenger = ScaffoldMessenger.of(context);
+                    final update = await checkForUpdate();
+                    if (!context.mounted) return;
+                    setState(() => _checkingUpdate = false);
+                    if (update != null) {
+                      await showUpdateDialog(context, update);
+                    } else {
+                      messenger.showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'GTG Hub sudah versi terbaru, atau '
+                            'pengecekan gagal (cek koneksi internet).',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+            icon: const Icon(Icons.system_update),
+            label: Text(_checkingUpdate ? 'Mengecek...' : 'Cek Update'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+            ),
+          ),
+          const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () async {
               final sure = await showDialog<bool>(
