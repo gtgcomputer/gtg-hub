@@ -37,8 +37,8 @@ const Color kGreen = Color(0xFF00A86B);
 const Color kTeal = Color(0xFF0B6E8C);
 
 /// Versi aplikasi ini; naikkan bersama pubspec.yaml tiap rilis.
-const String kAppVersion = '1.2.2';
-const int kAppBuild = 5;
+const String kAppVersion = '1.2.3';
+const int kAppBuild = 6;
 
 /// Penunjuk versi terbaru di repo publik GTG Hub.
 const String kVersionUrl =
@@ -2533,6 +2533,7 @@ class _LessonPageState extends State<LessonPage> {
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => ResultPage(
+            unit: widget.unit,
             correct: _correct,
             total: _questions.length,
             earnedXp: earnedXp,
@@ -2713,11 +2714,13 @@ class _LessonPageState extends State<LessonPage> {
 class ResultPage extends StatelessWidget {
   const ResultPage({
     super.key,
+    required this.unit,
     required this.correct,
     required this.total,
     required this.earnedXp,
   });
 
+  final UnitInfo unit;
   final int correct;
   final int total;
   final int earnedXp;
@@ -2725,6 +2728,10 @@ class ResultPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final percent = total == 0 ? 0 : (correct * 100 / total).round();
+    final unitIndex = ContentStore.units.indexWhere((u) => u.id == unit.id);
+    final nextUnit = unitIndex >= 0 && unitIndex + 1 < ContentStore.units.length
+        ? ContentStore.units[unitIndex + 1]
+        : null;
     return Scaffold(
       body: ContentWidth(
         maxWidth: 640,
@@ -2749,9 +2756,42 @@ class ResultPage extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 17),
                 ),
+                const SizedBox(height: 16),
+                Text(
+                  nextUnit != null
+                      ? 'Unit berikutnya sudah terbuka: '
+                            'Unit ${unitIndex + 2} ${nextUnit.title}.'
+                      : 'Bagian 1 selesai! Kamu sudah menamatkan '
+                            'semua unit di bagian ini.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: kGreen,
+                  ),
+                ),
                 const SizedBox(height: 32),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                FilledButton.icon(
+                  onPressed: () {
+                    if (nextUnit != null) {
+                      Navigator.of(context).pushAndRemoveUntil(
+                        MaterialPageRoute<void>(
+                          builder: (_) => UnitDetailPage(unit: nextUnit),
+                        ),
+                        (route) => route.isFirst,
+                      );
+                    } else {
+                      Navigator.of(context).popUntil((route) => route.isFirst);
+                    }
+                  },
+                  icon: Icon(
+                    nextUnit != null ? Icons.arrow_forward : Icons.map,
+                  ),
+                  label: Text(
+                    nextUnit != null
+                        ? 'Lanjut ke Unit Berikutnya'
+                        : 'Kembali ke Jalur Belajar',
+                  ),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(56),
                     textStyle: const TextStyle(
@@ -2759,7 +2799,33 @@ class ResultPage extends StatelessWidget {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  child: const Text('Kembali'),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute<void>(
+                        builder: (_) => LessonPage(unit: unit),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Ulangi Pelajaran'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    textStyle: const TextStyle(fontSize: 16),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  onPressed: () =>
+                      Navigator.of(context).popUntil((route) => route.isFirst),
+                  icon: const Icon(Icons.home),
+                  label: const Text('Ke Beranda'),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                    textStyle: const TextStyle(fontSize: 16),
+                  ),
                 ),
               ],
             ),
